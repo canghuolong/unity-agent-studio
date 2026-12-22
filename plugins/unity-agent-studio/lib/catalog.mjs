@@ -1,3 +1,4 @@
+import manifest from '../plugin.json' with {type:'json'};
 // Discover what *this* Codex installation offers. No thread, tool or turn is started.
 import cp from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -7,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { codexEnvironment, executable } from './runner.mjs';
 import { projectLocation } from './skill-path.mjs';
 
-const CLIENT = { name: 'unity_agent_studio', title: 'Unity Agent Studio', version: '1.4.1' };
+const CLIENT = { name: 'unity_agent_studio', title: 'Unity Agent Studio', version: manifest.version };
 const idPattern = /^[\p{L}\p{N}_.-]{1,128}$/u;
 const credential = /\b(?:sk-[\w-]{12,}|gh[pousr]_[\w-]{12,}|github_pat_\w+|Bearer\s+\S+)|(?:password|passwd|api[_-]?key|secret|token|authorization|cookie)\s*[:=]|PRIVATE KEY/i;
 const safeId = value => typeof value === 'string' && idPattern.test(value) && !credential.test(value);

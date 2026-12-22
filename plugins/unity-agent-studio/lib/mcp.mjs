@@ -1,3 +1,4 @@
+import manifest from '../plugin.json' with {type:'json'};
 // Newline-delimited JSON-RPC. Keep stdout exclusively for the MCP transport.
 import { createInterface } from 'node:readline';
 
@@ -5,7 +6,7 @@ const MIME = 'text/html;profile=mcp-app';
 const UI_EXTENSION = 'io.modelcontextprotocol/ui';
 const URI = 'ui://unity-agent-studio/workspace-v1.html';
 const TITLE = 'Unity Agent 工作台';
-const SERVER = { name: 'unity-agent-studio', title: TITLE, version: '1.4.1' };
+const SERVER = { name: 'unity-agent-studio', title: TITLE, version: manifest.version };
 const MODERN = '2026-07-28';
 const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const SUPPORTED = [MODERN, ...LEGACY];

@@ -108,7 +108,7 @@ test('no knowledge file or link may redirect a write, and a failed save leaves n
   const old=ctx.get(p)
   assert.throws(()=>ctx.save(p,{...old,entries:[{...entry,sources:['../private.md']}]}))
   assert.equal(existsSync(file),false)
-  symlinkSync(join(root,'docs'),join(root,'.unity-agent'),'junction')
+  symlinkSync(join(root,'docs'),join(root,'.unity-agent'),process.platform==='win32'?'junction':'dir')
   assert.throws(()=>ctx.save(p,{...old,entries:[entry]}))
   assert.equal(existsSync(join(root,'docs','knowledge.json')),false)
   assert.deepEqual(readdirSync(join(root,'docs')),['手册.md'])

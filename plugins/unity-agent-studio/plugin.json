@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "unity-agent-studio",
-  "version": "1.4.1",
-  "description": "管理项目文件知识库，直接引用 Markdown 文档或章节，配置 Unity 团队与任务。",
+  "version": "1.5.0",
+  "description": "在 Windows 和 macOS 上管理 Unity 团队、任务与项目知识库，支持 Markdown 引用和 Unity CLI。",
   "extensions": {
     "com.openai": {
       "requires_local_executor": true,

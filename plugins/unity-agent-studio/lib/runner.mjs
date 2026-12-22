@@ -1,33 +1,13 @@
+import manifest from '../plugin.json' with {type:'json'};
 // A fresh stdio app-server per task. No shell command interpolation, daemon, or global config edits.
 import cp from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { statSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { policies } from './capabilities.mjs';
 import { projectLocation } from './skill-path.mjs';
-
-export function executable() {
-  const win = process.platform === 'win32';
-  const name = win ? 'codex.exe' : 'codex';
-  const candidates = [process.env.CODEX_APP_RUNTIME_CLI_PATH];
-  for (const path of (process.env.PATH || '').split(delimiter)) {
-    const dir = path.replace(/^"|"$/g, '');
-    if (!isAbsolute(dir)) continue; // Never execute a binary relative to the chosen project.
-    candidates.push(join(dir, name));
-    if (win) {
-      // npm's .cmd and .ps1 shims would require an interpreter. Start the native binary instead.
-      const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
-      const pkg = 'codex-win32-' + process.arch;
-      const root = join(dir, 'node_modules', '@openai');
-      for (const base of [join(root, 'codex', 'node_modules', '@openai', pkg), join(root, pkg), join(root, 'codex')]) {
-        for (const bin of ['bin', 'codex']) candidates.push(join(base, 'vendor', arch + '-pc-windows-msvc', bin, name));
-      }
-    }
-  }
-  const file = candidates.find(p => p && isAbsolute(p) && (!win || /\.exe$/i.test(p)) && existsSync(p));
-  if (!file) throw new Error('未找到 Codex 可执行文件，请检查桌面客户端或 CLI 的 PATH。');
-  return file;
-}
+import { executable } from './platform.mjs';
+export { executable };
 
 function clean(value, limit = 120000) {
   // Whitelist protocol fields first. Never forward raw command output, environment, or reasoning.
@@ -50,7 +30,7 @@ function failure(error, phase = '模型执行') {
 }
 
 const abortError = () => new DOMException('任务已停止。', 'AbortError');
-const clientInfo = { name: 'unity_agent_studio', title: 'Unity Agent Studio', version: '1.4.1' };
+const clientInfo = { name: 'unity_agent_studio', title: 'Unity Agent Studio', version: manifest.version };
 
 // Project selection and command construction belong to the host. Neither the
 // project path nor arbitrary CLI options are exposed as model inputs.

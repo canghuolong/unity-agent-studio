@@ -1,3 +1,4 @@
+import manifest from '../plugin.json' with {type:'json'};
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -112,7 +113,7 @@ export function createStudio(dataDir, services={}) {
       AND (?='' OR instr(lower(json_extract(body,'$.prompt')),lower(?))>0)
       ORDER BY created DESC,rowid DESC LIMIT 51 OFFSET ?`)
   function state(){
-    return {version:'1.4.1',agents:summaries(profiles),templates:summaries(templates),
+    return {version:manifest.version,platform:process.platform,arch:process.arch,agents:summaries(profiles),templates:summaries(templates),
       context:documents.summary(path),projects:recent.all(),path,project,unity,codex,issue,tasks:list.all(path).map(brief)}
   }
   function checkPath(p){

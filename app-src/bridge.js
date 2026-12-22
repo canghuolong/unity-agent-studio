@@ -1,3 +1,5 @@
+import manifest from '../plugins/unity-agent-studio/plugin.json'
+export const version=manifest.version
 const inBrowser=location.hostname==='127.0.0.1' && location.protocol==='http:'
 const http=async (url,body,token)=>{
   const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)})
@@ -7,7 +9,7 @@ const http=async (url,body,token)=>{
 }
 async function browser(){
   const info=await (await fetch('/alive',{cache:'no-store'})).json()
-  if(info.version!=='1.4.1')throw Error('工作台后台版本与页面不一致，请从新版插件重新打开。')
+  if(info.version!==version)throw Error('工作台后台版本与页面不一致，请从新版插件重新打开。')
   const ticket=location.hash.slice(1),key='unity-agent-studio'
   let token=sessionStorage.getItem(key)
   if(ticket){
@@ -15,7 +17,7 @@ async function browser(){
     token=(await http('/session',{ticket})).token
     sessionStorage.setItem(key,token)
   }
-  if(!token)throw Error('请从插件或「打开工作台.cmd」启动，获取新的本机链接。')
+  if(!token)throw Error('请从插件或对应系统的「打开工作台」脚本启动，获取新的本机链接。')
   return (action,payload)=>http('/api',{action,payload},token)
 }
 async function embedded(){
@@ -37,7 +39,7 @@ async function embedded(){
     if(e.origin!=='null'&&e.origin)origin=e.origin
     sent.get(m.id)(m);sent.delete(m.id)
   })
-  await request('ui/initialize',{appInfo:{name:'unity-agent-studio',version:'1.4.1'},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'2026-01-26'})
+  await request('ui/initialize',{appInfo:{name:'unity-agent-studio',version:version},appCapabilities:{availableDisplayModes:['inline','fullscreen']},protocolVersion:'2026-01-26'})
   post({method:'ui/notifications/initialized'})
   return async (action,payload)=>{
     const r=await request('tools/call',{name:'studio_action',arguments:{action,payload}})

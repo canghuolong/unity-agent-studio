@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import childProcess from 'node:child_process';
 import { inspectProject, probeUnity, discoverUnity, readPipeline, findGameObjects } from '../lib/project.mjs';
 
@@ -9,6 +11,16 @@ const root = path.resolve('本地项目', 'Sample Game');
 
 // No real editor, repository, or test server is needed by these tests.
 function fakeCli(t, opts = {}) {
+  const tmp = mkdtempDisposableSync(path.join(tmpdir(),'Unity CLI 测试 '));
+  const previous = process.env.UNITY_CLI_HOME;
+  process.env.UNITY_CLI_HOME = tmp.path;
+  t.after(() => {
+    if (previous === undefined) delete process.env.UNITY_CLI_HOME;
+    else process.env.UNITY_CLI_HOME = previous;
+    tmp.remove();
+  });
+  mkdirSync(path.join(tmp.path,'bin'));
+  writeFileSync(path.join(tmp.path,'bin',process.platform==='win32'?'unity.exe':'unity'),'',{mode:0o700});
   const calls = [];
   t.mock.method(childProcess, 'execFile', (exe, args, options, cb) => {
     calls.push({ exe, args, options });
@@ -119,7 +131,7 @@ test('CLI targets a single ready project using an absolute binary and explicit p
   assert.deepEqual(calls[2].args, [...flags, 'status', '--project-path', root]);
   assert.deepEqual(calls[3].args, [...flags, 'command', 'console', 'status', '--project-path', root, '--timeout', '5', '--result-only']);
   for (const {exe, args, options} of calls) {
-    assert.equal(exe, path.join(process.env.LOCALAPPDATA, 'Unity', 'bin', 'unity.exe'));
+    assert.equal(exe, path.join(process.env.UNITY_CLI_HOME, 'bin', process.platform==='win32'?'unity.exe':'unity'));
     assert.equal(options.shell, false);
     assert.equal(options.env.UNITY_PROJECT_PATH, undefined);
     assert.equal(path.dirname(exe), options.cwd);
@@ -209,3 +221,42 @@ test('invalid names rejected before launching CLI, mismatched editor never queri
   assert.equal(calls.length, 1);
   assert.ok(!calls[0].args.includes('command'));
 });
+
+test('macOS invokes the CLI with the canonical project even when an Editor reports a directory alias',
+  {skip:process.platform!=='darwin'}, async t => {
+    const tmp=mkdtempDisposableSync(path.join(await fs.realpath(tmpdir()),'Unity CLI 原生 '));
+    const previous=process.env.UNITY_CLI_HOME;
+    process.env.UNITY_CLI_HOME=tmp.path;
+    t.after(()=>{
+      if (previous===undefined) delete process.env.UNITY_CLI_HOME;
+      else process.env.UNITY_CLI_HOME=previous;
+      tmp.remove();
+    });
+    const real=path.join(tmp.path,'Game & UI'), alias=path.join(tmp.path,'编辑器 路径');
+    await fs.mkdir(real);
+    await fs.symlink(real,alias,'dir');
+    await fs.mkdir(path.join(tmp.path,'bin'));
+    const executable=path.join(tmp.path,'bin','unity');
+    await fs.writeFile(executable,[
+      '#!/bin/sh','set -eu','cd "$UNITY_CLI_HOME"',
+      'test "$1" = --non-interactive && test "$2" = --no-banner && test "$3" = --json || exit 1',
+      'case "$4" in',
+      '  status) cat status.json ;;',
+      '  command) test "$5" = console && test "$6" = status && test "$7" = --project-path && test "$8" = "$UNITY_CLI_HOME/Game & UI" || exit 2',
+      '    cat console.json ;;',
+      '  *) exit 3 ;;',
+      'esac',''
+    ].join('\n'),{mode:0o700});
+    const status=instances=>fs.writeFile(path.join(tmp.path,'status.json'),
+      JSON.stringify({command:'status',success:true,data:{instances}}));
+    await status([{...editor,projectPath:alias}]);
+    await fs.writeFile(path.join(tmp.path,'console.json'),JSON.stringify({groundTruth:{consoleErrors:1,consoleWarnings:2}}));
+    assert.deepEqual(await discoverUnity(),[real]);
+    assert.equal((await probeUnity(real)).matched,true);
+    assert.deepEqual(await readPipeline(alias),{state:'ready',version:editor.editorVersion,errors:1,warnings:2});
+    await status([{...editor,projectPath:alias},{...editor,projectPath:real}]);
+    assert.deepEqual(await discoverUnity(),[]);
+    assert.equal((await probeUnity(real)).multiple,true);
+    await fs.chmod(executable,0o600);
+    assert.match((await probeUnity(real)).detail,/未找到本机 Unity CLI/);
+  });

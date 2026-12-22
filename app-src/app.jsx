@@ -1,7 +1,7 @@
 import React,{useState as use,useEffect as effect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {LayoutGrid,BrainCircuit,Gamepad2,CodeXml,Palette,FlaskConical,ScanSearch,Box,FolderOpen,ChevronDown,ChevronRight,ArrowUp,Plus,Square,PanelLeft,Layers3,Clock3,GitBranch,WifiOff,RefreshCw,Check,Play,History,ClipboardList,Terminal,FileCode2,ShieldCheck,X,ArrowRight,UsersRound,ArrowUpRight,Unplug,FolderGit2,MonitorPlay,Copy,LoaderCircle,Sun,Moon,TriangleAlert,CircleCheck,LockKeyhole,FolderCog,Network,Info,ChevronLeft,CheckCheck} from 'lucide-react'
-import {rpc} from './bridge'
+import {rpc,version} from './bridge'
 import {Knowledge} from './knowledge'
 import {Projects,ProjectLinks,Records,shortName} from './projects'
 import {Settings2,SlidersHorizontal,BookOpen,ScrollText,Folders,Layers} from 'lucide-react'
@@ -74,10 +74,10 @@ function Project({data,close,update}){
  }
  async function discover(){setWait(true);fail('');try{const r=await rpc('discover');setItems(r.paths);if(!r.paths.length)fail('Unity CLI 未发现已就绪且可唯一匹配的主编辑器。也可直接粘贴本机项目根目录，离线查看项目。')}catch(e){fail(e.message)}finally{setWait(false)}}
  return <Sheet title="项目与连接" onClose={close}>
- <div className="health"><div><Terminal/>Codex {data.codex.version}<span>{data.codex.available?'本机就绪':'未就绪'}</span></div><div><Box/>Unity Pipeline · CLI<span>{data.unity.matched?'已匹配':data.unity.online?'在线':'未连接'}</span></div>
+ <div className="health"><div><Terminal/>Codex {data.codex.version} · {data.platform==='darwin'?(data.arch==='arm64'?'macOS ARM64':'macOS x64'):data.platform==='win32'?'Windows '+data.arch:data.platform}<span>{data.codex.available?'本机就绪':'未就绪'}</span></div><div><Box/>Unity Pipeline · CLI<span>{data.unity.matched?'已匹配':data.unity.online?'在线':'未连接'}</span></div>
  <p>{data.unity.detail}</p>{data.codex.detail&&<p>{data.codex.detail}</p>}</div>
  <div className="between"><h3>Unity 项目根目录</h3><button className="link" disabled={wait} onClick={discover}>{wait?<RefreshCw className="spin"/>:<ScanSearch/>}检测编辑器</button></div>
- <input autoFocus value={path} placeholder="例如 D:\Games\MyUnityProject" onChange={e=>setPath(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&path.trim()&&!wait)change(path)}}/>
+ <input autoFocus value={path} placeholder={data.platform==='darwin'?'例如 ~/Games/MyUnityProject':'例如 D:\\Games\\MyUnityProject'} onChange={e=>setPath(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&path.trim()&&!wait)change(path)}}/>
  {data.projects.some(r=>r.path!==data.path&&!items.includes(r.path))&&<div className="ws-recent"><small>最近项目</small>{data.projects.filter(r=>r.path!==data.path&&!items.includes(r.path)).slice(0,5).map(r=><button key={r.path} disabled={wait} onClick={()=>change(r.path)} title={r.path}><FolderOpen/><span>{shortName(r.path)}<small>{r.path}</small></span><ArrowRight/></button>)}</div>}
  {items.map(i=><button className="link path" key={i} onClick={()=>setPath(i)}>{i}</button>)}
  <p>选择包含 Assets 和 ProjectSettings 的目录。Unity CLI 按完整路径匹配编辑器，不会自动打开项目或切换分支。</p>
@@ -184,12 +184,12 @@ function App(){
   <div className="between"><div className="row choices"><span className="subtle"><LockKeyhole/>{write?'项目写入':settings?.access==='isolated'?'独立目录':'只读'}</span>
    {role==='lead'&&<button className={cls('option',team&&'on')} onClick={()=>{allow(false);group(!team)}} title="5 个阶段，最多调用 7 次 Codex"><UsersRound/>{team?'团队协作 · 7 次':'团队协作'}{team&&<Check/>}</button>}
    {eligible&&!team&&<button className={cls('option',write&&'on')} onClick={()=>canWrite?allow(!write):openProject()} title={canWrite?'本次允许修改项目文件':project?.git?.reason||'请先连接 Unity 项目'}><FileCode2/>{write?'取消写入':canWrite?'允许写入':project?'查看写入条件':'连接项目'}</button>}
-   </div><button className="primary send" title="Ctrl + Enter" disabled={!draft.trim()||sending||!data.codex.available||!!data.issue} onClick={()=>submit()}>{sending?'提交中':'发送'}<ArrowUp size={16}/></button></div>
+   </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||sending||!data.codex.available||!!data.issue} onClick={()=>submit()}>{sending?'提交中':'发送'}<ArrowUp size={16}/></button></div>
  </div>
  return <div className={cls('app',dark&&'dark',drawer&&'expanded')}>
  {drawer&&<div className="mask" onClick={()=>toggle(false)}/>}
  <aside>
-  <div className="brand"><Logo/><strong>Agent 工作台<small>UNITY STUDIO · 1.4.1</small></strong></div>
+  <div className="brand"><Logo/><strong>Agent 工作台<small>UNITY STUDIO · {version}</small></strong></div>
   <button className="project" title={data.path||undefined} onClick={openProject} disabled={demo}><FolderOpen/><span>{projectName(project)||(data.path?'项目不可用':'独立空间')}</span><ChevronDown size={15}/></button>
   <nav>
    <button className={page==='projects'?'current':''} onClick={()=>{setDemo(false);go('projects')}}><Folders/>项目管理</button>
@@ -250,7 +250,7 @@ function App(){
     {detail?<Details t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
     <button className="suggest" onClick={()=>{text(roles[role][4]);input.current?.focus()}}>{roles[role][4]}<ArrowUpRight/></button>
     {role==='code'&&<button className="link" onClick={()=>simulate(true)}><MonitorPlay/>预览技能系统开发示例</button>}</div>}
-    {!demo&&<div className="bottom">{settings&&<button className="am-current" onClick={()=>manage(role)}><Settings2/>{settings.model||'默认模型'} · {settings.skills} Skills · {settings.pipeline&&'Unity CLI · '}{settings.mcp.length} MCP · {accessNames[settings.access]}</button>}{Composer}<small>每次发送创建独立任务 · {project&&settings?.access!=='isolated'?projectName(project):'独立空间'} · Ctrl + Enter 发送</small></div>}
+    {!demo&&<div className="bottom">{settings&&<button className="am-current" onClick={()=>manage(role)}><Settings2/>{settings.model||'默认模型'} · {settings.skills} Skills · {settings.pipeline&&'Unity CLI · '}{settings.mcp.length} MCP · {accessNames[settings.access]}</button>}{Composer}<small>每次发送创建独立任务 · {project&&settings?.access!=='isolated'?projectName(project):'独立空间'} · {data.platform==='darwin'?'⌘':'Ctrl'} + Enter 发送</small></div>}
    </>}
   </div></main>
  </div>

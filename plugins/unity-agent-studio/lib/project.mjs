@@ -1,7 +1,9 @@
 // Project inspection only. Never opens an editor, switches an instance or changes a branch.
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import childProcess from 'node:child_process';
+import { projectInput, resolveUnity } from './platform.mjs';
 
 const windows = process.platform === 'win32';
 function localPath(raw) {
@@ -10,14 +12,13 @@ function localPath(raw) {
   return path.resolve(raw);
 }
 
-// Use the user-installed Unity CLI, never an executable from the selected project.
-const cliBase = localPath(process.env.LOCALAPPDATA);
-const cli = cliBase && path.join(cliBase, 'Unity', 'bin', 'unity.exe');
 const unavailable = '无法读取 Unity CLI 状态，请检查本机 CLI 和项目的 Pipeline 连接';
+const missing = '未找到本机 Unity CLI，可手动连接项目。实时查询请检查安装路径或 UNITY_CLI_HOME。';
 
 function runUnity(args, signal) {
   signal?.throwIfAborted();
-  if (!cli) throw Error(unavailable);
+  const cli = resolveUnity();
+  if (!cli) throw Error(missing);
   const env = { ...process.env };
   delete env.UNITY_PROJECT_PATH;
   return new Promise((resolve, reject) => {
@@ -26,7 +27,7 @@ function runUnity(args, signal) {
       maxBuffer: 512 * 1024, encoding: 'utf8'
     }, (err, out) => {
       if (signal?.aborted) return reject(signal.reason);
-      if (err) return reject(Error(err.code === 'ENOENT' ? '未找到本机 Unity CLI，请检查 Unity CLI 安装' : unavailable));
+      if (err) return reject(Error(err.code === 'ENOENT' ? missing : unavailable));
       try {
         const response = JSON.parse(out);
         if (response?.success === false) throw Error();
@@ -41,9 +42,19 @@ async function instances(root, signal) {
   const { success, command, data } = await runUnity(['status', ...(root ? ['--project-path', root] : [])], signal);
   if (!success || command !== 'status' || !Array.isArray(data?.instances) || data.partial || data.nextPage != null)
     throw Error(unavailable);
-  return data.instances.filter(i => i?.role === 'main' && localPath(i.projectPath));
+  return data.instances.filter(i => i?.role === 'main' && localPath(i.projectPath))
+    .map(i => ({...i, projectPath: editorPath(i.projectPath)}));
 }
 
+// macOS may report /var while realpath uses /private/var. Only the same
+// physical directory may match. Never fold case on case-sensitive volumes.
+function editorPath(value) {
+  const root = localPath(value);
+  if (root && process.platform === 'darwin') {
+    try { return realpathSync.native(root); } catch {}
+  }
+  return root;
+}
 const samePath = (a, b) => path.relative(a, b) === '';
 export async function discoverUnity() {
   try {
@@ -54,7 +65,7 @@ export async function discoverUnity() {
 }
 
 export async function probeUnity(projectPath = '', signal) {
-  const root = localPath(projectPath);
+  const root = editorPath(projectPath);
   const offline = { online: false, matched: false, multiple: false };
   if (projectPath && !root) return { ...offline, detail: 'Unity 项目路径无效' };
   try {
@@ -79,7 +90,7 @@ export async function probeUnity(projectPath = '', signal) {
 }
 
 async function readyEditor(projectPath, signal) {
-  const root = localPath(projectPath);
+  const root = editorPath(projectPath);
   if (!root) throw Error('需要连接本机 Unity 项目');
   const status = await probeUnity(root, signal);
   if (!status.matched) throw Error(status.detail);
@@ -159,7 +170,7 @@ async function readSetting(root, file) {
 }
 
 export async function inspectProject(input) {
-  const selected = localPath(typeof input === 'string' ? input.trim().replace(/^"(.+)"$/, '$1') : '');
+  const selected = localPath(projectInput(input));
   if (!selected) throw new Error('请输入本机 Unity 项目根目录的绝对路径');
   let root, version;
   try {

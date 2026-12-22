@@ -1,26 +1,34 @@
 # Unity Agent 工作台
 
-**v1.4.1 · Windows · Codex 插件**
+**v1.5.0 · Windows 和 macOS（Apple Silicon、Intel）· Codex 插件**
 
 在自己的电脑上连接 Unity 项目，把任务交给主控、策划、程序、美术、测试或审查 Agent。可以单独分配任务，也可以由主控组织只读协作。每位成员使用自己的 Codex 登录和本地工作目录。
 
-## 把这句话发给 Codex
+## 把这句话发给能操作本机终端的 AI
 
-> 请按 https://github.com/canghuolong/unity-agent-studio 的 INSTALL.md 安装 Unity Agent 工作台。先检查本机环境和插件来源，保留已有配置。安装完成后验证插件已启用，并告诉我怎样打开。不要改动 Unity 项目。
+> 请从 https://github.com/canghuolong/unity-agent-studio 按 INSTALL.md 在本机安装或升级 Unity Agent 工作台。自动识别 Windows 或 macOS，核对插件来源并保留现有配置，验证版本和启用状态后打开工作台。不要改动 Unity 项目或发起模型任务。
 
-需要能操作本机终端的 Codex。首次使用请先准备 Windows、Node.js 24、Git 和已登录的 Codex CLI。私有仓库还需要相应的 GitHub 读取权限。
+两种系统共用同一个安装器。请准备 Node.js 24、Git 和支持插件命令的 Codex CLI。登录后才能发送真实任务。连接本地项目、使用知识库和查看历史记录都可以在编辑器关闭时进行。
 
-## 手动安装
+## 自己动手安装
 
-在 PowerShell 中执行以下命令。
+在 Unity 项目外的空闲目录打开 PowerShell 或终端，逐行运行。已有仓库时，请用最新版本的安装器。来源不一致时先核对旧配置。
 
-```powershell
-codex plugin marketplace add canghuolong/unity-agent-studio
-codex plugin add unity-agent-studio@unity-workbench-local
-codex plugin list --marketplace unity-workbench-local
+```shell
+git clone --depth 1 https://github.com/canghuolong/unity-agent-studio.git
+cd unity-agent-studio
+node scripts/install.mjs --github --check
+node scripts/install.mjs --github
 ```
 
-打开一个新的 Codex 本地对话，输入 **打开 Unity Agent 工作台**。如果插件尚未载入，重新打开桌面客户端。使用 ZIP 时，请完整解压并保留整个目录，双击 `安装插件.cmd`。也可以用 `打开工作台.cmd` 直接打开本机页面。
+新建一个 Codex 本地对话，输入 **打开 Unity Agent 工作台**。也可以直接使用下面的启动脚本。
+
+| 系统 | 从本地 ZIP 安装 | 直接打开工作台 |
+| --- | --- | --- |
+| Windows | `安装插件.cmd` | `打开工作台.cmd` |
+| macOS | `安装插件.command` | `打开工作台.command` |
+
+本地安装请完整解压并长期保留目录。GitHub 安装和本地 ZIP 任选一种，后续更新沿用同一来源。直接打开时无需注册插件。
 
 [安装、更新和排错](INSTALL.md) · [角色、知识库和权限](docs/guide.md)
 
@@ -48,4 +56,12 @@ codex plugin list --marketplace unity-workbench-local
 
 ## 开发与验证
 
-运行时已包含前端产物，无需安装 npm 依赖。要运行离线测试，在仓库根目录执行 `node --test plugins/unity-agent-studio/tests/*.test.mjs`。要重新构建前端，进入 `app-src` 后依次运行 `npm ci` 和 `npm run build`。前端第三方许可见 [LICENSES.txt](plugins/unity-agent-studio/ui/LICENSES.txt)。
+前端已随工作台发布，日常使用无需安装前端依赖。维护者在仓库根目录使用新版 Node.js 24 运行以下命令。
+
+- `node scripts/test.mjs` 运行离线测试，覆盖项目知识库、Markdown 归属、角色、权限、跨平台路径与安装器。
+- `node scripts/verify-install.mjs` 使用临时配置目录，实际安装并检查原生启动脚本、MCP 和本机页面。需要 Codex CLI，测试无需登录。
+- `node scripts/verify-install.mjs --github` 检查 GitHub 已发布版本。请在与公开默认分支对应的源码上运行。
+
+在 GitHub Actions 的 [Verify Unity Agent Studio](https://github.com/canghuolong/unity-agent-studio/actions/workflows/platforms.yml) 页面可手动运行 Windows x64、macOS ARM64 和 macOS x64 验证。编辑器接口采用模拟数据，实际连接 Unity 编辑器需要另测。
+
+重新构建前端时，在 `app-src` 目录依次运行 `npm ci` 和 `npm run build`。前端第三方许可见 [LICENSES.txt](plugins/unity-agent-studio/ui/LICENSES.txt)。
