@@ -1,4 +1,6 @@
-# Unity Agent 工作台 v1.5 安装与升级
+# Unity Agent 工作台安装与升级
+
+本页用于安装已发布的版本。开发版验证时使用独立数据目录和开发入口，或运行 `node scripts/verify-install.mjs` 做隔离安装测试。请勿用下方安装命令覆盖现用插件来测试未发布改动。
 
 适用于 Windows 和 macOS（Apple Silicon、Intel）。两个系统共用 `scripts/install.mjs`。请在目标用户的本地终端操作，不要在 Unity 项目内安装、复制他人配置或提交测试任务。
 
@@ -15,7 +17,7 @@ node scripts/install.mjs --github --check --json
 node scripts/install.mjs --github --json
 ```
 
-4. 核对 `pluginId` 为 `unity-agent-studio@unity-workbench-local`，`installed` 和 `enabled` 都为 `true`，`version` 与 `target` 都为 `1.5.0`。结果还包括平台、架构、Node 版本、Codex 版本、登录状态和 Unity CLI 检测结果。报告实际操作、版本和仍缺的条件。
+4. 核对 `pluginId` 为 `unity-agent-studio@unity-workbench-local`，`installed` 和 `enabled` 都为 `true`，`version` 与 `target` 一致，并与所选发布来源的 `plugins/unity-agent-studio/plugin.json` 版本相符。结果还包括平台、架构、Node 版本、Codex 版本、登录状态和 Unity CLI 检测结果。报告实际操作、版本和仍缺的条件。
 5. 用户要求打开时，在新对话使用 **打开 Unity Agent 工作台**。需要立即使用浏览器时，从同版本的仓库根目录运行下面的命令。保持仓库目录可用，直到该次后台服务退出。
 
 ```shell

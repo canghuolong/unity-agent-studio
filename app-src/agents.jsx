@@ -193,7 +193,7 @@ export function Agents({role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,se
       </label>})}{!mcp.length&&<p>没有找到已启用的 MCP 服务。</p>}</div>
       <div className="am-note"><Info/>工作台按项目路径匹配编辑器。已选工具不可用时，任务会报告错误。</div>
    </>:<><div className="between"><label>项目访问权限</label><small>当前选择 · {accessNames[form.access]}</small></div>
-     <div className="am-access">{options.map(([k,C,desc])=><label key={k} className={'am-check mode'+(form.access===k?' chosen':'')}><C/><div><strong>{accessNames[k]}</strong><small>{desc}</small></div><input type="radio" name="access" value={k} checked={form.access===k} onChange={()=>{if(k==='isolated'&&(toolCount||selectedProject))show('isolate');else fields({access:k})}}/></label>)}</div>
+     <div className="am-access">{options.filter(([k])=>role!=='audio'||k!=='write').map(([k,C,desc])=><label key={k} className={'am-check mode'+(form.access===k?' chosen':'')}><C/><div><strong>{accessNames[k]}</strong><small>{desc}</small></div><input type="radio" name="access" value={k} checked={form.access===k} onChange={()=>{if(k==='isolated'&&(toolCount||selectedProject))show('isolate');else fields({access:k})}}/></label>)}</div>
      <div className="am-note"><LockKeyhole/>团队协作始终只读。写入任务必须通过 Git 与 Force Text 检查。此处不会授予 Git 提交、推送或编辑场景的权限。</div>
    </>}
   </fieldset>

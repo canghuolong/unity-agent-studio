@@ -1,5 +1,6 @@
 import manifest from '../plugin.json' with {type:'json'};
 // Newline-delimited JSON-RPC. Keep stdout exclusively for the MCP transport.
+import { roleIds } from './knowledge.mjs'
 import { createInterface } from 'node:readline';
 
 const MIME = 'text/html;profile=mcp-app';
@@ -62,7 +63,7 @@ function supportsApp(capabilities) {
 // to model-visible tools, even if future versions add more state fields.
 function summarize(state) {
   const roles = {};
-  for (const role of ['lead', 'design', 'code', 'art', 'test', 'review']) {
+  for (const role of roleIds) {
     roles[role] = { running: 0, queued: 0, done: 0, failed: 0, stopped: 0 };
   }
   for (const { role, status } of state.tasks) {

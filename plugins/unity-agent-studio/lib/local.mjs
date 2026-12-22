@@ -159,7 +159,7 @@ export async function hostLocal({ dataDir, dispatch, getHtml, isBusy = () => fal
     if (method === 'GET' && url === '/alive') return json({ id, version: VERSION });
     if (method === 'GET' && url === '/') {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; font-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+      res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; font-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
       res.setHeader('X-Frame-Options', 'DENY');
       return res.end(await getHtml());
     }

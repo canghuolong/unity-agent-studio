@@ -23,7 +23,7 @@
 .am-current{font-size:12px;color:var(--dim);margin:0 0 7px;max-width:100%;padding:6px 4px;white-space:normal;text-align:left}
 .am-current:hover{color:var(--purple)}
 .am-snapshot{font-size:12px;color:var(--dim);margin-top:10px}
-.am-roles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
+.am-roles{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px}
 .am-roles button{font-size:13px;position:relative;padding:8px 5px;gap:7px;border:1px solid var(--line);background:var(--card);color:var(--dim);border-radius:10px;font-weight:550}
 .am-roles .avatar{height:25px;width:25px;border-radius:7px}
 .am-roles .avatar svg{width:16px;height:16px}

@@ -144,6 +144,7 @@ export function createProfiles(db, roles, path = '') {
     save(role, config, revision, catalog) {
       requireRole(role)
       const clean = normalize(config)
+      check(role !== 'audio' || clean.access !== 'write', '音效 Agent 仅将 WAV 保存到工作台，不申请项目写入权限')
       if (Object.hasOwn(config, 'revision')) check(config.revision === revision, conflict)
       bind(clean, catalog)
       return persist(role, clean, revision)

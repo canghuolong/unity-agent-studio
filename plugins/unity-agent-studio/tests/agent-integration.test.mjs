@@ -88,10 +88,10 @@ function fixture(t) {
   }
 }
 
-test('all six roles persist independently across project changes and studio restarts', async t => {
+test('all seven roles persist independently across project changes and studio restarts', async t => {
   const s = fixture(t)
   const first = await s.send('agents')
-  const ids = ['lead', 'design', 'code', 'art', 'test', 'review']
+  const ids = ['lead', 'design', 'code', 'art', 'audio', 'test', 'review']
   assert.deepEqual(Object.keys(first.profiles).sort(), [...ids].sort())
   assert.deepEqual(first.profiles, first.defaults)
   const expected = {}

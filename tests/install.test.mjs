@@ -34,7 +34,7 @@ test('one installer registers GitHub or a local ZIP, verifies the result, and is
   for (const remote of [false,true]) {
     const f=fixture()
     const result=f.run({remote})
-    assert.equal(result.version,'1.5.0')
+    assert.equal(result.version,'1.6.0')
     assert.equal(result.action,'installed')
     assert.equal(result.source,remote?github:f.root)
     assert.deepEqual(f.writes(),['plugin marketplace add '+(remote?'canghuolong/unity-agent-studio':f.root)+' --json','plugin add '+pluginId+' --json'])
@@ -44,12 +44,12 @@ test('one installer registers GitHub or a local ZIP, verifies the result, and is
 })
 
 test('upgrade refreshes only the known Git source, and never downgrades, enables or replaces another origin',()=>{
-  const f=fixture({source:github,old:'1.4.1'})
+  const f=fixture({source:github,old:'1.5.0'})
   assert.equal(f.run({remote:true}).action,'updated')
   assert.deepEqual(f.writes(),['plugin marketplace upgrade '+marketplace+' --json','plugin add '+pluginId+' --json'])
   for (const setup of [
     {source:github+'.invalid'}, {source:'https://example.com/unity-agent-studio.git'},
-    {source:resolve('another')}, {source:github,old:'1.6.0'}, {source:github,old:'1.4.1',enabled:false}
+    {source:resolve('another')}, {source:github,old:'1.7.0'}, {source:github,old:'1.4.1',enabled:false}
   ]) {
     const blocked=fixture(setup)
     assert.throws(()=>blocked.run({remote:true}),/来源|版本|停用/)

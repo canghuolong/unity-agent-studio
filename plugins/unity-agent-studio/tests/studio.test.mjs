@@ -110,7 +110,7 @@ test('team stages wait for both peer results and aggregate only prior-stage outp
   assert.match(s.calls[3].prompt, /\[design\][\s\S]*\[art\]/);
   assert.match(s.calls[4].prompt, /\[code\]/);
   assert.doesNotMatch(s.calls[5].prompt, /\[test\]/);
-  for (const key of Object.keys(roles)) assert.ok(s.calls[6].prompt.includes('[' + key + ']'));
+  for (const key of ['lead','design','art','code','test','review']) assert.ok(s.calls[6].prompt.includes('[' + key + ']'));
   const root = await s.detail(id);
   assert.equal(root.status, 'done');
   assert.equal(root.result, '[lead]');

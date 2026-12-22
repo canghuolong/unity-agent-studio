@@ -56,7 +56,7 @@ try {
   const request={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'unity_studio_status',
     arguments:{},_meta:{'io.modelcontextprotocol/protocolVersion':'2026-07-28'}}}
   const status=JSON.parse(run(process.execPath,server,JSON.stringify(request)+'\n')).result.structuredContent
-  assert.deepEqual(Object.keys(status.roles).sort(),['art','code','design','lead','review','test'])
+  assert.deepEqual(Object.keys(status.roles).sort(),['art','audio','code','design','lead','review','test'])
   for (const role of Object.values(status.roles)) assert.ok(Object.values(role).every(count=>count===0))
   const link=new URL(launch('打开工作台',['--url']))
   assert.ok(link.protocol==='http:' && link.hostname==='127.0.0.1' && link.hash)
@@ -65,7 +65,7 @@ try {
   assert.ok(html===readFileSync(join(plugin,'ui','index.html'),'utf8'),'Installed UI differs from served page')
   assert.ok(html.replaceAll('\r\n','\n')===readFileSync(join(root,'plugins','unity-agent-studio','ui','index.html'),'utf8').replaceAll('\r\n','\n'),
     'Installed UI differs from this checkout')
-  console.log('Verified native launchers, installed MCP, six idle roles and loopback UI')
+  console.log('Verified native launchers, installed MCP, seven idle roles and loopback UI')
 } finally {
   if (daemon?.pid && daemon.exitCode===null && daemon.signalCode===null) {
     const closed=once(daemon,'close')

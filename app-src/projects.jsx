@@ -10,7 +10,7 @@ export function shortName(path){
 export function ProjectLinks({data,manage,go,hasDraft}){
  const info=data.context
  const sections=[
-   ['agents',Settings2,'Agent 配置','6 个角色'],
+   ['agents',Settings2,'Agent 配置',Object.keys(data.agents).length+' 个角色'],
    ['knowledge',BookOpen,'项目知识库',info.enabled+' / '+info.count+' 条启用'],
    ['rules',ScrollText,'开发规范',info.hasRules?'已配置':'待填写'],
    ['history',History,'任务记录',(data.projects.find(row=>row.path===data.path)?.taskCount||0)+' 项']
@@ -75,12 +75,12 @@ export function Projects({data,openProject,update,go,manage,hasDraft}){
      {!loading&&!filter&&<><p>编辑器未启动时，也可以从磁盘添加已有的 Unity 项目。</p><button className="outline" onClick={openProject} disabled={locked}>输入项目路径</button></>}
    </div>}
    <button className="card ws-template" onClick={()=>manage('lead',true)}><span className="ws-folder"><Layers3/></span>
-    <span className="ws-col"><strong>全局 Agent 模板</strong><small>新项目第一次连接时复制六个角色。修改模板不会影响已有项目。</small></span><ChevronRight/></button>
+    <span className="ws-col"><strong>全局 Agent 模板</strong><small>新项目第一次连接时复制全部角色。修改模板不会影响已有项目。</small></span><ChevronRight/></button>
  </>
 }
 
 export function Records({data,roles,TaskList,go}){
- const [q,setQ]=useState(''),[role,setRole]=useState(''),[page,to]=useState(0)
+ const [q,setQ]=useState(''),[role,setRole]=useState(''),[verdict,filter]=useState(''),[page,to]=useState(0)
  const [error,fail]=useState(''),[result,show]=useState(null),[tick,refresh]=useState(0)
  const stamp=data.tasks[0]?.id||''
  const active=data.tasks.filter(t=>['queued','running'].includes(t.status)).map(t=>t.id+t.status).join('/')
@@ -88,17 +88,21 @@ export function Records({data,roles,TaskList,go}){
    let live=true
    show(null);fail('')
    const timer=setTimeout(async()=>{
-     try{const answer=await rpc('history',{path:data.path,role,query:q,offset:page*50});if(live)show(answer)}
+     try{const answer=await rpc('history',{path:data.path,role,verdict,query:q,offset:page*50});if(live)show(answer)}
      catch(e){if(live)fail(e.message)}
    },q?180:0)
    return()=>{live=false;clearTimeout(timer)}
- },[data.path,role,q,page,tick,stamp,active])
+ },[data.path,role,verdict,q,page,tick,stamp,active])
  return <>
    <div className="between title ws-title"><div><h1>任务记录</h1><p>{shortName(data.path)} · 含团队子任务</p></div><button className="outline" onClick={()=>go('lead')}><Plus/>新任务</button></div>
    <div className="ws-filter"><label className="ws-search"><Search/><input aria-label="搜索任务" maxLength={140} placeholder="搜索任务内容" value={q} onChange={e=>{setQ(e.target.value);to(0)}}/></label>
+   <select aria-label="按上次验收结论筛选" value={verdict} onChange={e=>{filter(e.target.value);to(0)}}>
+     <option value="">全部验收状态</option><option value="pending">待验收</option><option value="accepted">上次通过</option>
+     <option value="changes">需修改</option><option value="insufficient">证据不足</option>
+   </select>
    <select aria-label="按角色筛选" value={role} onChange={e=>{setRole(e.target.value);to(0)}}><option value="">全部角色</option>{Object.keys(roles).map(k=><option key={k} value={k}>{roles[k][0]}</option>)}</select>
    <button className="icon" onClick={()=>refresh(tick+1)} title="刷新任务记录"><RefreshCw/></button></div>
-   {error?<div className="notice warning">{error}</div>:!result?<div className="empty"><LoaderCircle className="spin"/></div>:!result.items.length&&(q||role)?<div className="empty card"><Search/>没有匹配的任务</div>:<TaskList items={result.items}/>}
+   {error?<div className="notice warning">{error}</div>:!result?<div className="empty"><LoaderCircle className="spin"/></div>:!result.items.length&&(q||role||verdict)?<div className="empty card"><Search/>没有匹配的任务</div>:<TaskList items={result.items}/>}
    {(page>0||result?.more)&&<div className="between"><button className="outline" disabled={!page} onClick={()=>to(page-1)}>上一页</button><small>第 {page+1} 页</small><button className="outline" disabled={!result?.more} onClick={()=>to(page+1)}>下一页</button></div>}
  </>
 }

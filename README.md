@@ -1,8 +1,16 @@
 # Unity Agent 工作台
 
-**v1.5.0 · Windows 和 macOS（Apple Silicon、Intel）· Codex 插件**
+**v1.6.0 开发版 · Windows 和 macOS（Apple Silicon、Intel）· Codex 插件**
 
-在自己的电脑上连接 Unity 项目，把任务交给主控、策划、程序、美术、测试或审查 Agent。可以单独分配任务，也可以由主控组织只读协作。每位成员使用自己的 Codex 登录和本地工作目录。
+在自己的电脑上连接 Unity 项目，把任务交给主控、策划、程序、美术、音效、测试或审查 Agent。可以单独分配任务，也可以由主控组织只读协作。每位成员使用自己的 Codex 登录和本地工作目录。
+
+## 试用 v1.6
+
+- **项目知识**　在「知识与验收」为本次任务选择知识。Agent 提出的候选先留在本机，在「项目知识库 → 待审核」核对来源、证据和适用角色后再批准。
+- **任务验收**　发送前逐行填写验收标准，执行后在「任务验收」逐项核对，附上截图或 Unity 测试报告，导出 Markdown。美术任务可附图并请审查 Agent 独立复核。任务完成后仍需人工验收。
+- **游戏音效**　「音效 Agent」可本机试听、调参和下载 WAV，也可发送自然语言需求，由 Codex 调用本机合成器。团队任务可选「含音效」。
+
+详见[使用指南](docs/guide.md)。本地开发验证请用隔离的开发入口。下方安装流程获取 GitHub 已发布版本，未推送的开发改动仅在本地源码中可用。
 
 ## 把这句话发给能操作本机终端的 AI
 
@@ -58,7 +66,7 @@ node scripts/install.mjs --github
 
 前端已随工作台发布，日常使用无需安装前端依赖。维护者在仓库根目录使用新版 Node.js 24 运行以下命令。
 
-- `node scripts/test.mjs` 运行离线测试，覆盖项目知识库、Markdown 归属、角色、权限、跨平台路径与安装器。
+- `node scripts/test.mjs` 运行离线测试，覆盖知识审核、Markdown 归属、任务验收、音效合成、角色、权限、跨平台路径与安装器。
 - `node scripts/verify-install.mjs` 使用临时配置目录，实际安装并检查原生启动脚本、MCP 和本机页面。需要 Codex CLI，测试无需登录。
 - `node scripts/verify-install.mjs --github` 检查 GitHub 已发布版本。请在与公开默认分支对应的源码上运行。
 

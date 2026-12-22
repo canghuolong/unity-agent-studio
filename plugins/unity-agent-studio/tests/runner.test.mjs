@@ -62,6 +62,16 @@ function fixture(t, { turn, toolReply, policy, mcp = 'disabled', auth = true, st
   return { sent, events, spawn, run: options => runCodex({ cwd, prompt, onEvent: e => events.push(e), ...options }) };
 }
 
+test('visual input is a separate image item, never interpolated into role text', async t => {
+  const { run, sent } = fixture(t);
+  const image = 'data:image/png;base64,iVBORw0KGgo=';
+  await run({image});
+  const input = sent.find(m=>m.method==='turn/start').params.input;
+  assert.deepEqual(input[1],{type:'image',url:image});
+  assert.equal(input[0].text,prompt);
+  assert.ok(!JSON.stringify(sent.find(m=>m.method==='thread/start')).includes(image));
+});
+
 test('checkCodex validates handshake and login, without starting a turn', async t => {
   const { sent } = fixture(t);
   assert.deepEqual(await checkCodex(), { available: true, version: '0.179.0' });
@@ -135,6 +145,7 @@ test('shows public updates only and separates plans, diffs and the final respons
   const { run, events } = fixture(t, { turn({ emit }) {
     emit('item/completed', { item: { type: 'reasoning', summary: ['private'] } });
     emit('item/completed', { threadId: 'foreign', item: { type: 'agentMessage', phase: 'commentary', text: 'private' } });
+    emit('item/completed', {item:{type:'fileChange',status:'completed',changes:[{path:'Assets/Move.cs',diff:'private'}]}});
     emit('item/completed', { item: { type: 'commandExecution', command: 'private', aggregatedOutput: 'private', status: 'completed', exitCode: 0 } });
     emit('item/completed', { item: { type: 'agentMessage', phase: 'commentary', text: '开始检查' } });
     emit('turn/plan/updated', { plan });
@@ -146,6 +157,8 @@ test('shows public updates only and separates plans, diffs and the final respons
   assert.deepEqual(events.find(e => e.type === 'plan')?.steps, plan);
   assert.match(events.find(e => e.type === 'diff')?.diff, /public/);
   assert.ok(events.some(e => e.text === '开始检查'));
+  assert.equal(events.find(e=>e.type==='command')?.exitCode,0);
+  assert.deepEqual(events.find(e=>e.type==='files')?.paths,['Assets/Move.cs']);
   assert.doesNotMatch(JSON.stringify(events), /private/);
 });
 
@@ -214,7 +227,7 @@ test('applies a role, selected model and explicit skill without replacing local 
   });
   await run({ instructions: '角色规则', model: 'demo', effort: 'high', skills: [chosen] });
   const init = sent.find(m => m.method === 'initialize').params;
-  assert.equal(init.clientInfo.version, '1.5.0');
+  assert.equal(init.clientInfo.version, '1.6.0');
   const start = sent.find(m => m.method === 'thread/start').params;
   assert.equal(start.model, 'demo');
   assert.match(start.developerInstructions, /上级规则[\s\S]+角色规则/);
@@ -325,6 +338,35 @@ test('cancelled Unity CLI queries never reply to a stopped turn', async t => {
   assert.ok(sent.some(m => m.method === 'turn/interrupt'));
   assert.ok(!sent.some(m => m.id === 75));
 });
+
+
+test('sound and lesson tools are explicit, bounded to a turn, and cannot be used as Unity CLI requests',async t=>{
+  const replies=[]
+  const spec={preset:'hit',durationMs:400,pitch:0,seed:14,level:60}
+  const lesson={title:'地面交互',body:'硬地面用短混响',evidence:'在测试关卡试听过'}
+  const messages=[
+    {tool:'studio_render_sfx',arguments:spec,threadId:'other'},
+    {tool:'studio_render_sfx',arguments:spec,turnId:'other'},
+    {tool:'studio_render_sfx',arguments:spec,namespace:'foreign'},
+    {tool:'studio_render_sfx',arguments:{...spec,path:'outside.wav'}},
+    {tool:'studio_propose_knowledge',arguments:{...lesson,enabled:true}},
+    {tool:'unity_console_status',arguments:{}},
+    {tool:'studio_render_sfx',arguments:spec},
+    {tool:'studio_propose_knowledge',arguments:lesson}
+  ]
+  const {run,sent}=fixture(t,{
+    turn:({output})=>messages.forEach((m,i)=>output(call(80+i,m))),
+    toolReply({id,result,emit}){
+      replies.push([id,result.success])
+      if(replies.length===messages.length)complete(emit)
+    }
+  })
+  await run({renderSound:async()=>({name:'hit.wav'}),proposeKnowledge:async()=>({pending:true})})
+  const start=sent.find(m=>m.method==='thread/start').params
+  assert.equal(start.sandbox,'read-only')
+  assert.deepEqual(start.dynamicTools.map(t=>t.name).sort(),['studio_propose_knowledge','studio_render_sfx'])
+  assert.deepEqual(replies.sort((a,b)=>a[0]-b[0]).map(r=>r[1]),[false,false,false,false,false,false,true,true])
+})
 
 const game = { name: 'opengame', tools: ['openmotion_list_skills', 'openmotion_get_skill'] };
 const localGame = { enabled: true, command: process.execPath };

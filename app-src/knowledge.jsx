@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {BookOpen,Check,CheckCheck,Eye,FileText,FolderOpen,Info,LoaderCircle,Plus,RefreshCw,RotateCcw,Search,Trash2,TriangleAlert} from 'lucide-react'
+import {RoleScope} from './workflow'
 import {rpc} from './bridge'
 
 const maxEntries=40, maxTitle=80, maxBody=8000, maxTotal=32000, maxSources=8
@@ -133,8 +134,9 @@ function Editor({path,projectName,kind,title,summary,Sheet,draft,setDraft,onSave
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.nativeEvent.isComposing){e.preventDefault();save()}
     }}>
       <div className="kb-storage">
-        <FileText/><span><strong>{legacy?'本机旧版资料':doc.storage==='empty'?'首次保存将创建项目文件':'项目文件'}</strong>
+        <FileText/><span><strong>{doc.sourceFile?(doc.baseline?'开发版 · 正在读取项目原件':doc.storage==='empty'?'开发版 · 首次保存将建立副本':'开发版 · 独立副本'):legacy?'本机旧版资料':doc.storage==='empty'?'首次保存将创建项目文件':'项目文件'}</strong>
           <span className="kb-path">{doc.file}</span>
+          {doc.sourceFile&&<small className="kb-path">项目原件只读 · {doc.sourceFile}</small>}
         </span>
         <button className="link" disabled={locked} onClick={reload}><RefreshCw className={busy==='load'?'spin':''}/>重新加载</button>
       </div>
@@ -175,6 +177,10 @@ function Editor({path,projectName,kind,title,summary,Sheet,draft,setDraft,onSave
               aria-label="引用 Markdown" aria-describedby="kb-source-help" placeholder={'docs/README.md\ndocs/guide.md#美术规范'}
               onChange={e=>edit({sources:e.target.value.split('\n')})}/>
             <small id="kb-source-help">每行一个相对路径。引用章节时，在文件名后加 <code>#标题原文</code>。<br/>起始目录 <span className="kb-path">{doc.root}</span></small>
+            <RoleScope value={current.roles} change={roles=>edit({roles})}/>
+            <small className="kb-path">条目 ID · {current.id}</small>
+            {current.origin&&<details className="wf-evidence"><summary>来源与提议证据</summary><p>{current.origin.evidence}</p>
+              <small>来源任务 {current.origin.taskId} · {new Date(current.origin.approvedAt).toLocaleString('zh-CN')} 批准</small></details>}
             <div className="between kb-actions">
               <label><input type="checkbox" checked={current.enabled} onChange={e=>edit({enabled:e.target.checked})}/>自动带入任务</label>
               <button onClick={()=>show('delete')} aria-label="删除条目" title="删除条目"><Trash2/>删除</button>
@@ -191,7 +197,7 @@ function Editor({path,projectName,kind,title,summary,Sheet,draft,setDraft,onSave
           <p>清空并保存可移除本项目的补充规范。这里的内容不能扩大工具权限，也不会修改工程中的 AGENTS.md。</p>
         </div>}
       </fieldset>
-      <div className="kb-info"><Info/><span>知识库和规范一起保存。新任务读取启用的正文和引用，独立目录角色仅共享团队阶段结论。请勿填写或引用凭据。</span></div>
+      <div className="kb-info"><Info/><span>知识库和规范一起保存。新任务按角色读取启用的正文和引用，独立目录角色仅共享团队阶段结论。请勿填写或引用凭据。</span></div>
       <div className="kb-footer">
         {(stale||error||problem||(!dirty&&issues.length>0))&&<div role="alert" className="notice warning"><TriangleAlert/><span>{error||summary?.error||(stale?'项目资料或引用已变化，请先保留草稿再重新加载。':problem||issues.join('；'))}</span>
           {(stale||error)&&<button disabled={locked} className="link" onClick={reload}>载入最新版本</button>}

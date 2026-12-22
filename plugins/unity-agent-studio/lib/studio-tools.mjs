@@ -1,0 +1,33 @@
+// Shared by the host and the recipe editor. No file paths or commands cross this boundary.
+export const presets={
+  click:['按钮轻触',95], confirm:['确认提示',360], coin:['拾取金币',510],
+  magic:['魔法闪烁',1200], jump:['跳跃',360], hit:['近战打击',310],
+  whoosh:['挥动破风',540], explosion:['爆炸余震',1450], step:['脚步',240], alert:['警示',560]
+}
+const integer=(minimum,maximum)=>({type:'integer',minimum,maximum})
+const text=maxLength=>({type:'string',minLength:1,maxLength})
+function tool(name,description,properties){
+  return {type:'function',name,deferLoading:false,description,
+    inputSchema:{type:'object',properties,required:Object.keys(properties),additionalProperties:false}}
+}
+export const renderTool=tool('studio_render_sfx',
+  '使用本机合成器生成一个游戏音效 WAV 到当前任务，最多四个。不写入工程。pitch 为半音，level 为峰值百分比，seed 为变体编号。',
+  {preset:{type:'string',enum:Object.keys(presets)},durationMs:integer(60,5000),pitch:integer(-12,12),
+    level:integer(5,95),seed:integer(1,9999)})
+export const proposalTool=tool('studio_propose_knowledge',
+  '提出一条有事实依据、可复用的项目经验，附上来源或验证证据。仅进入待审核列表，不会启用或写入项目。',
+  {title:text(80),body:text(4000),evidence:text(1200)})
+
+export function validInput(tool,args){
+  if(!args || typeof args!=='object'||Array.isArray(args))return false
+  const {properties,required}=tool.inputSchema
+  if(Object.keys(args).length!==required.length)return false
+  return required.every(k=>{
+    if(!Object.hasOwn(args,k))return false
+    const value=args[k], rule=properties[k]
+    if(rule.enum)return rule.enum.includes(value)
+    if(rule.type==='integer')return Number.isSafeInteger(value)&&value>=rule.minimum&&value<=rule.maximum
+    return typeof value==='string'&&!!value.trim()&&value.length<=rule.maxLength&&
+      !(k==='title'?/[\x00-\x1f\x7f-\x9f]/:/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/).test(value)
+  })
+}

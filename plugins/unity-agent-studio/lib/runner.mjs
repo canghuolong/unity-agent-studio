@@ -30,6 +30,7 @@ function failure(error, phase = '模型执行') {
 }
 
 const abortError = () => new DOMException('任务已停止。', 'AbortError');
+import { renderTool, proposalTool, validInput } from './studio-tools.mjs';
 const clientInfo = { name: 'unity_agent_studio', title: 'Unity Agent Studio', version: manifest.version };
 
 // Project selection and command construction belong to the host. Neither the
@@ -115,10 +116,14 @@ function skillRules(inventory, selected, existing, cwd) {
   return [...(existing || []), ...disabled];
 }
 
-function session({ cwd, prompt, writable, signal, onEvent, probe = false, pipeline,
+function session({ cwd, prompt, image, writable, signal, onEvent, probe = false, pipeline, renderSound, proposeKnowledge,
   model = '', effort = '', skills = [], mcp = [], instructions = '' }) {
   if (signal?.aborted) throw abortError();
   const hasPipeline = typeof pipeline === 'function';
+  const tools = new Map();
+  if (typeof renderSound === 'function') tools.set(renderTool.name, [renderTool, renderSound]);
+  if (typeof proposeKnowledge === 'function') tools.set(proposalTool.name, [proposalTool, proposeKnowledge]);
+  const dynamicTools = [...(hasPipeline ? pipelineTools : []), ...Array.from(tools.values(), ([tool]) => tool)];
   const env = codexEnvironment();
   const sandbox = writable ? 'workspace-write' : 'read-only';
   const child = cp.spawn(executable(), [
@@ -135,24 +140,26 @@ function session({ cwd, prompt, writable, signal, onEvent, probe = false, pipeli
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     const log = text => onEvent({ type: 'log', text });
     const send = message => child.stdin.write(JSON.stringify(message) + '\n');
-    async function pipelineCall({ id, params: p }) {
+    async function dynamicCall({ id, params: p }) {
       const reply = (success, text) => {
         if (done || signal?.aborted) return;
         send({ id, result: { success, contentItems: [{ type: 'inputText', text }] } });
       };
-      if (!threadId || !turnId || p?.threadId !== threadId || p.turnId !== turnId || !validPipelineCall(p)) {
-        return reply(false, '仅支持当前任务的 Unity CLI 只读查询，请检查工具和参数。');
+      const local = tools.get(p?.tool);
+      if (!threadId || !turnId || p?.threadId !== threadId || p.turnId !== turnId || p.namespace != null ||
+          !(local ? validInput(local[0], p.arguments) : hasPipeline && validPipelineCall(p))) {
+        return reply(false, '工具或参数不适用于当前任务，请核对名称及输入范围。');
       }
-      log(p.tool === 'unity_console_status' ? 'Unity CLI · 读取控制台状态' : 'Unity CLI · 查找场景对象');
+      if (!local) log(p.tool === 'unity_console_status' ? 'Unity CLI · 读取控制台状态' : 'Unity CLI · 查找场景对象');
       if (done || signal?.aborted) return;
       try {
-        const output = await pipeline(p.tool, p.arguments);
+        const output = local ? await local[1](p.arguments) : await pipeline(p.tool, p.arguments);
         if (!output || typeof output !== 'object') throw new Error();
         const text = JSON.stringify(output);
         if (text.length > 64000) return reply(false, '结果过多，请缩小查询范围。');
         reply(true, clean(text));
       } catch {
-        reply(false, 'Unity CLI 查询失败，请检查当前项目的 Pipeline 连接与编辑器状态。');
+        reply(false, local ? '本机工具未完成，请检查参数和当前任务的数量限制。' : 'Unity CLI 查询失败，请检查当前项目的 Pipeline 连接与编辑器状态。');
       }
     }
     const request = (id, method, params) => send({ id, method, params });
@@ -216,7 +223,7 @@ function session({ cwd, prompt, writable, signal, onEvent, probe = false, pipeli
         case 8: {
           return request(4, 'thread/start', {
             cwd, sandbox, approvalPolicy: 'never', ephemeral: true,
-            ...(hasPipeline && { dynamicTools: pipelineTools }),
+            ...(dynamicTools.length && { dynamicTools }),
             ...(model && { model }), developerInstructions,
             config: {
               ...(effort && { model_reasoning_effort: effort }),
@@ -273,6 +280,7 @@ function session({ cwd, prompt, writable, signal, onEvent, probe = false, pipeli
           return request(6, 'turn/start', {
             threadId, ...(model && { model }), ...(effort && { effort }),
             input: [{ type: 'text', text: prompt, text_elements: [] },
+              ...(image ? [{ type: 'image', url: image }] : []),
               ...skills.map(({ name, path }) => ({ type: 'skill', name, path }))],
             approvalPolicy: 'never', sandboxPolicy: policy,
           });
@@ -304,8 +312,10 @@ function session({ cwd, prompt, writable, signal, onEvent, probe = false, pipeli
             if (item.phase === 'commentary') log(clean(item.text, 500));
             else if (item.phase !== 'partial_answer') result = clean(item.text);
           } else if (item.type === 'commandExecution') {
+            onEvent({ type: 'command', exitCode: item.status === 'completed' && Number.isInteger(item.exitCode) ? item.exitCode : null });
             log('命令' + (item.status === 'completed' ? '完成' : '未成功') + (Number.isInteger(item.exitCode) ? ' · 退出码 ' + item.exitCode : ''));
           } else if (item.type === 'fileChange') {
+            if (item.status === 'completed') onEvent({ type: 'files', paths: item.changes.map(change => change.path) });
             log(item.status === 'completed' ? '已变更 ' + item.changes.length + ' 个文件' : '文件变更未完成');
           }
           break;
@@ -330,8 +340,8 @@ function session({ cwd, prompt, writable, signal, onEvent, probe = false, pipeli
       try {
         const msg = JSON.parse(line);
         if (msg.method && msg.id != null) {
-          if (hasPipeline && msg.method === 'item/tool/call') {
-            void pipelineCall(msg).catch(() => finish(new Error('无法回复 Unity CLI 查询。')));
+          if (dynamicTools.length && msg.method === 'item/tool/call') {
+            void dynamicCall(msg).catch(() => finish(new Error('无法回复本机工具请求。')));
             return;
           }
           // Never approve privileged server requests on behalf of the user.
@@ -349,7 +359,7 @@ function session({ cwd, prompt, writable, signal, onEvent, probe = false, pipeli
         finish(error instanceof SyntaxError ? new Error('Codex 返回的协议数据无效。') : error);
       }
     });
-    request(1, 'initialize', { clientInfo, capabilities: hasPipeline ? { experimentalApi: true } : {} });
+    request(1, 'initialize', { clientInfo, capabilities: dynamicTools.length ? { experimentalApi: true } : {} });
   });
 }
 
@@ -358,10 +368,12 @@ export async function checkCodex() {
   catch (error) { return { available: false, version: '', detail: error.message }; }
 }
 
-export async function runCodex({ cwd, prompt, writable = false, signal, onEvent = () => {},
-  model, effort, skills, mcp, instructions, pipeline }) {
+export async function runCodex({ cwd, prompt, image, writable = false, signal, onEvent = () => {},
+  model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge }) {
   if (!isAbsolute(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请选择有效的项目绝对路径。');
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('请输入任务内容。');
-  return session({ cwd: resolve(cwd), prompt, writable: writable === true, signal, onEvent,
-    model, effort, skills, mcp, instructions, pipeline });
+  if (image !== undefined && (writable || typeof image !== 'string' || image.length > 233000 ||
+    !/^data:image\/(png|jpeg);base64,[\w+/]+={0,2}$/.test(image))) throw new Error('审图只接受只读任务中的本机截图。');
+  return session({ cwd: resolve(cwd), prompt, image, writable: writable === true, signal, onEvent,
+    model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge });
 }

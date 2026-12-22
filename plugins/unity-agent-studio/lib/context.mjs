@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { scopeOf, originOf } from './knowledge.mjs'
 import { normalizeSources, resolveSources, markdownReader } from './markdown.mjs'
 
 function check(ok, message) {
@@ -69,7 +70,7 @@ function normalize(input) {
     refs += sources.reduce((sum,s) => sum+s.length,0)
     check(length <= 32000, '知识库标题和正文合计不能超过 32000 字')
     check(refs <= 16000, '引用路径总长超过 16000 字，请精简')
-    entries.push({id,title,body,enabled,...(sources.length ? {sources} : {})})
+    entries.push({id,title,body,enabled,...(sources.length ? {sources} : {}),...scopeOf(item.roles),...originOf(item.origin)})
   }
   return { entries, rules }
 }
@@ -79,7 +80,7 @@ function materialize(root, entries) {
   const result = [], issues = []
   const resolveEntry = markdownReader(root)
   let used = 0
-  for (const {id,title,body,enabled,sources} of entries) {
+  for (const {id,title,body,enabled,sources,roles} of entries) {
     if (!enabled) continue
     try {
       // Bind after resolution so two entries can share the same cached source.
@@ -93,7 +94,7 @@ function materialize(root, entries) {
         issues.push('启用条目连同 Markdown 展开后超过 32000 字，请改为引用指定章节')
         break
       }
-      result.push({id,title,body,refs})
+      result.push({id,title,body,refs,...(roles&&{roles})})
     } catch (error) {
       issues.push('「'+title+'」'+error.message)
     }
@@ -101,7 +102,23 @@ function materialize(root, entries) {
   return {result,issues}
 }
 
-export function createContext(db) {
+export function createContext(db, { overlay } = {}) {
+  // The development launcher supplies its own storage root. Keep resolving
+  // Markdown against the project, but never create a project directory on save.
+  function locate(path) {
+    const original=locations(path)
+    if (!overlay) return original
+    const folder=join(overlay,'knowledge')
+    const file=join(folder,digest(resolve(path))+'.json')
+    const dir=stat(folder), info=stat(file)
+    if (dir) check(dir.isDirectory() && !relative(folder,realpathSync.native(folder)), '开发知识库目录不能是链接')
+    if (info) {
+      check(info.isFile() && info.nlink===1 && !relative(file,realpathSync.native(file)), '开发知识库必须为普通文件')
+      check(info.size<=512*1024, '开发知识库索引超过 512 KiB')
+    }
+    return {...original,file,folder,sourceFile:original.file,exists:!!info,
+      baseline:!info && original.exists}
+  }
   // Never replace the v1.3 rows. Once moved, a branch without the project file
   // must not bring back stale local entries from before the migration.
   db.exec('CREATE TABLE IF NOT EXISTS project_context (' +
@@ -112,13 +129,13 @@ export function createContext(db) {
   const remember = db.prepare('INSERT OR IGNORE INTO project_context_migrated VALUES(?)')
 
   function read(path) {
-    const {root,unity,file,exists} = locations(path)
+    const {root,unity,file,exists,sourceFile,baseline} = locate(path)
     let storage='empty', revision=0, raw='', value={entries:[],rules:''}
-    if (exists) {
+    if (exists || baseline) {
       storage='file'
       let data
       try {
-        raw=new TextDecoder('utf-8',{fatal:true}).decode(readFileSync(file))
+        raw=new TextDecoder('utf-8',{fatal:true}).decode(readFileSync(baseline?sourceFile:file))
         data=JSON.parse(raw)
       } catch {throw Error('项目知识库读取失败，请检查 UTF-8 和 JSON 格式。文件位于 '+file)}
       check(record(data) && data.schemaVersion===1 && data.project===unity, '知识库格式版本或所属项目不匹配，请检查 '+file)
@@ -137,8 +154,8 @@ export function createContext(db) {
       }
     }
     const {result,issues}=materialize(root,value.entries)
-    const token=digest(JSON.stringify([file,storage,revision,raw,result,issues]))
-    const doc={revision,...value,storage,root,file,token,issues}
+    const token=digest(JSON.stringify([file,storage,revision,raw,result,issues,!!baseline]))
+    const doc={revision,...value,storage,root,file,token,issues,...(sourceFile&&{sourceFile,baseline})}
     return {doc,result}
   }
 
@@ -159,17 +176,27 @@ export function createContext(db) {
     const items=resolveSources(root,sources)
     return {items:entryId===undefined ? items : ownedRefs(entryId,items)}
   }
-  function forTask(path) {
+  function forTask(path,{ids,participants,common=false,allowMissing=false}={}) {
     const {doc,result}=read(path)
-    check(!doc.issues.length,doc.issues.join('；'))
-    return {revision:doc.revision,token:doc.token,entries:result,rules:doc.rules}
+    // Keep the full document token for concurrency checks. When an enabled
+    // reference breaks, recheck just the material that could reach this run.
+    let entries=result
+    if(doc.issues.length) {
+      const relevant=doc.entries.filter(e=>
+        (!Array.isArray(ids)||ids.includes(e.id))&&
+        (!participants||!e.roles||(common?participants.every(role=>e.roles.includes(role)):e.roles.some(role=>participants.includes(role)))))
+      const scoped=materialize(doc.root,relevant)
+      if(!allowMissing)check(!scoped.issues.length,scoped.issues.join('；'))
+      entries=scoped.result
+    }
+    return {revision:doc.revision,token:doc.token,entries,rules:doc.rules}
   }
 
   function save(path,input) {
     check(record(input), '项目内容格式无效')
     check(!Object.hasOwn(input,'path') || input.path===path,'项目已变更，请刷新后重试')
     check(versionOK(input.revision),'项目内容版本无效，请刷新后重试')
-    const loc=locations(path)
+    const loc=locate(path)
     check(stat(join(path,'Assets'))?.isDirectory() && stat(join(path,'ProjectSettings'))?.isDirectory(),
       '项目路径失效，请重新连接 Unity 项目')
     const value=normalize(input)
@@ -185,7 +212,7 @@ export function createContext(db) {
     const raw=JSON.stringify({schemaVersion:1,project:loc.unity,revision,...value},null,2)+'\n'
     check(Buffer.byteLength(raw)<=512*1024,'知识库索引超过 512 KiB')
     if (!stat(loc.folder)) mkdirSync(loc.folder)
-    check(locations(path).file===loc.file,changed)
+    check(locate(path).file===loc.file,changed)
     // The same-directory exclusive temp file serializes writers, and the final
     // rename keeps the previous index intact on a failed validation or write.
     const temp=loc.file+'.tmp'

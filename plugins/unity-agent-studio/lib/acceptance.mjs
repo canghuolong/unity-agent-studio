@@ -1,0 +1,190 @@
+import {randomUUID} from 'node:crypto'
+import {digest,parseAttachment,trackFiles,changedFiles} from './evidence.mjs'
+
+const labels={pending:'待验收',accepted:'验收通过',changes:'需修改',insufficient:'证据不足',stale:'需复验',
+  pass:'通过',fail:'未通过'}
+const validText=(s,n)=>typeof s==='string'&&!!s.trim()&&s.length<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(s)
+export function criteriaFor(input) {
+  if(input===undefined)return []
+  if(!Array.isArray(input)||input.length>10||!input.every(item=>validText(item,180)&&!/\r|\n/.test(item)))
+    throw Error('验收标准最多 10 条，每条 1 至 180 字')
+  const clean=input.map(x=>x.trim())
+  if(new Set(clean).size!==clean.length)throw Error('请删除重复验收标准')
+  return clean
+}
+const entryHash=({id,title,body,refs})=>digest(JSON.stringify([id,title,body,refs]))
+function initial(t,{material,participants=[t.role],criteria=[],verifyEntries,commands,unity,files=[],legacy=false}={}){
+  const knowledge=(material?.entries||[]).map(entry=>({
+    id:entry.id,title:entry.title,sources:entry.refs.map(ref=>ref.source),hash:entryHash(entry),
+    roles:participants.filter(role=>!entry.roles||entry.roles.includes(role))
+  })).filter(e=>e.roles.length)
+  const checklist=criteria.map(label=>({label}))
+  if(!criteria.length){
+    if(t.team||!t.audio?.length)checklist.push({label:'交付结果符合任务要求'})
+    if(t.audio?.length)checklist.push({label:'试听音效，确认音色、时长与触发场景符合要求'})
+  }
+  if(verifyEntries)for(const entry of knowledge)checklist.push({label:'核对「'+entry.title+'」',entryId:entry.id})
+  const {tracked,skipped}=trackFiles(t.path,files)
+  const unpaired=tracked.filter(f=>f.mate&&(f.hash==='deleted')!==(f.mateHash==='deleted')).map(f=>f.path)
+  const automated={resultChars:t.result.length,skipped,commands,unity,unpaired,
+    sounds:(t.audio||[]).map(({name,bytes,sha256,rate,peakDb,rmsDb,spec})=>({name,bytes,sha256,rate,peakDb,rmsDb,spec}))}
+  return {version:0,verdict:'pending',legacy,criteria:checklist,knowledge,tracked,
+    ...(material&&{rulesHash:digest(material.rules),revision:material.revision}),
+    automated,history:[],files:[],items:[]}
+}
+
+function snapshot(t,record,documents) {
+  const stale=changedFiles(t.path,record.tracked),staleEntries=[]
+  if(record.rulesHash){
+    try{
+      const current=documents.forTask(t.path,{ids:record.knowledge.map(e=>e.id),allowMissing:true})
+      if(digest(current.rules)!==record.rulesHash)stale.push('开发规范')
+      for(const e of record.knowledge){
+        const live=current.entries.find(x=>x.id===e.id)
+        if(!live||entryHash(live)!==e.hash||e.roles.some(r=>live.roles&&!live.roles.includes(r))){
+          staleEntries.push(e.id)
+          stale.push(e.title+' · '+e.id)
+        }
+      }
+    }catch{stale.push('知识库或引用无法读取')}
+  }
+  return {...record,stale,staleEntries,verdict:stale.length?'stale':record.verdict}
+}
+
+function evaluate(state,p) {
+  if(!Array.isArray(p.items)||p.items.length!==state.criteria.length)throw Error('请逐条核对验收标准')
+  const items=p.items.map(item=>{
+    if(!['pass','fail','insufficient'].includes(item?.status)||!validText(item.evidence,800))
+      throw Error('每项都需选择结论并填写证据或缺失原因')
+    return {status:item.status,evidence:item.evidence.trim()}
+  })
+  const verdict=items.some(e=>e.status==='fail')?'changes':items.some(e=>e.status==='insufficient')?'insufficient':'accepted'
+  if(verdict==='accepted'){
+    if(p.decision!=='accept')throw Error('请明确确认验收')
+    if(state.stale.length)throw Error('任务依据已变化，请基于最新内容重新执行并复验')
+    if(state.automated.unpaired?.length)throw Error('资源与 .meta 不成对，请修复后复验')
+    if(state.files.some(f=>f.kind==='nunit'&&!f.summary.passedAll))throw Error('测试未全部通过，请补充通过的测试报告后再验收')
+  }else if(p.decision!=='return')throw Error('未全部通过，请记录退回意见')
+  return {verdict,items}
+}
+
+function report(t,r) {
+  const lines=['# 任务验收报告','','- 任务 ID '+t.id,'- 角色 '+t.role,
+    '- 结论 '+labels[r.verdict],'- 生成时间 '+new Date().toISOString(),
+    '- 任务 '+t.prompt,'- 交付摘要指纹 SHA-256 '+digest(t.result)]
+  if(t.peer)lines.push('- 同图独立核对任务 '+t.peer.id)
+  if(r.legacy)lines.push('- 历史任务缺少运行时快照')
+  if(r.stale.length)lines.push('- 需复验的内容 '+r.stale.join('，'))
+  lines.push('','## 验收标准','')
+  r.criteria.forEach((c,i)=>{
+    const outcome=r.items[i]
+    lines.push('- '+c.label+(c.entryId?' / '+c.entryId:'')+' · '+(outcome?labels[outcome.status]+' · '+outcome.evidence:'尚未核对'))
+  })
+  lines.push('','## 运行证据','')
+  const {commands,unity,sounds,skipped}=r.automated
+  lines.push('- 交付文本 '+r.automated.resultChars+' 字')
+  if(commands)lines.push('- 本地命令 '+commands.total+' 次，失败或无成功退出码 '+commands.failed+' 次。命令退出码不能单独证明测试通过。')
+  if(unity)lines.push('- Unity '+unity.version+' · 最近查询的错误 '+(unity.errors??'未知')+'，警告 '+(unity.warnings??'未知'))
+  if(t.audioSource)lines.push('- 音效来源任务 '+t.audioSource)
+  for(const f of sounds)lines.push('- '+f.name+' · '+f.rate+' Hz · '+f.spec.durationMs+' ms · '+f.peakDb+' dBFS · '+f.sha256)
+  for(const f of r.tracked)lines.push('- '+f.path+' · '+f.hash)
+  if(r.automated.unpaired?.length)lines.push('- 资源与 .meta 不成对 '+r.automated.unpaired.join('、'))
+  if(skipped)lines.push('- 未跟踪的文件 '+skipped+' 个')
+  if(r.revision!==undefined)lines.push('- 项目资料 v'+r.revision+' · 开发规范 '+r.rulesHash)
+  for(const k of r.knowledge)lines.push('- '+k.title+' · '+k.id+' · '+k.hash,...k.sources.map(s=>'  - '+s))
+  for(const f of r.files)lines.push('- '+(f.summary?'NUnit 通过 '+f.summary.passed+'/'+f.summary.total+'，失败 '+f.summary.failed:'截图')+' · '+f.mime+' · '+f.sha256)
+  lines.push('','## 验收记录','')
+  if(!r.history.length)lines.push('暂无人工结论。')
+  for(const h of r.history) {
+    lines.push('- '+new Date(h.at).toISOString()+' · '+labels[h.verdict])
+    h.items.forEach((item,i)=>lines.push('  - '+(i+1)+' · '+labels[item.status]+' · '+item.evidence))
+    for(const sha of h.attachments)lines.push('  - 附件 '+sha)
+  }
+  return lines.join('\n').replaceAll('<','&lt;').replaceAll('>','&gt;')+'\n'
+}
+
+// Evidence is private to the selected task. The dashboard and model-visible
+// status API never receive Markdown text, screenshots, or full test logs.
+export function createAcceptance(db,documents){
+  db.exec('CREATE TABLE IF NOT EXISTS acceptance (task TEXT PRIMARY KEY, body TEXT NOT NULL);'+
+    'CREATE TABLE IF NOT EXISTS review_files (id TEXT PRIMARY KEY, task TEXT NOT NULL, content BLOB NOT NULL)')
+  const lookup=db.prepare('SELECT body FROM acceptance WHERE task=?')
+  const write=db.prepare('INSERT OR REPLACE INTO acceptance VALUES(?,?)')
+  const attach=db.prepare('INSERT INTO review_files VALUES(?,?,?)')
+  const detach=db.prepare('DELETE FROM review_files WHERE id=? AND task=?')
+  const lookupFile=db.prepare('SELECT content FROM review_files WHERE id=? AND task=?')
+  function capture(t,info){
+    const record=initial(t,info)
+    if(info?.visual){
+      // Each task owns its own immutable copy, even for a paired check.
+      const meta={...info.visual.meta,id:randomUUID(),supplied:true}
+      db.exec('SAVEPOINT visual_input')
+      try{
+        attach.run(meta.id,t.id,info.visual.bytes)
+        record.files.push(meta)
+        write.run(t.id,JSON.stringify(record))
+        db.exec('RELEASE visual_input')
+      }catch(error){
+        db.exec('ROLLBACK TO visual_input; RELEASE visual_input')
+        throw error
+      }
+    }else write.run(t.id,JSON.stringify(record))
+    t.verdict='pending'
+  }
+  function dispatch(action,t,p,save){
+    if(t.status!=='done')throw Error('只能验收已完成的任务')
+    const row=lookup.get(t.id)
+    const record=row?JSON.parse(row.body):initial(t,{legacy:true})
+    if(action==='acceptance.source'){
+      const used=record.knowledge.find(k=>k.id===p.entryId)
+      if(!used)throw Error('该条目不属于本次任务')
+      const {entries,revision}=documents.forTask(t.path,{ids:[used.id]})
+      const entry=entries.find(e=>e.id===used.id)
+      if(!entry||used.roles.some(role=>entry.roles&&!entry.roles.includes(role)))throw Error('条目已停用、移除或不再适用')
+      return {entry,revision,changed:entryHash(entry)!==used.hash}
+    }
+    const current=snapshot(t,record,documents)
+    if(action==='acceptance.get')return current
+    if(action==='acceptance.report')return {markdown:report(t,current)}
+    if(action==='acceptance.file'){
+      const meta=record.files.find(f=>f.id===p.fileId)
+      const bytes=meta&&lookupFile.get(meta.id,t.id)?.content
+      if(!bytes||digest(bytes)!==meta.sha256)throw Error('附件不存在或校验失败')
+      return {...meta,base64:Buffer.from(bytes).toString('base64')}
+    }
+    if(p.version!==record.version)throw Error('验收记录已变更，请刷新后再提交')
+    db.exec('SAVEPOINT review_task')
+    try{
+      if(action==='acceptance.review'){
+        const result=evaluate(current,p)
+        Object.assign(record,result)
+        record.history.push({...result,at:Date.now(),attachments:record.files.map(f=>f.sha256)})
+        if(record.history.length>30)record.history.shift()
+      }else if(action==='acceptance.attach'){
+        if(record.files.length>=5)throw Error('每项任务最多添加 5 份证据')
+        const {meta,bytes}=parseAttachment(p)
+        if(record.files.some(f=>f.sha256===meta.sha256))throw Error('证据已添加')
+        attach.run(meta.id,t.id,bytes)
+        record.files.push(meta)
+        record.verdict='pending'
+      }else if(action==='acceptance.detach'){
+        const removed=record.files.find(f=>f.id===p.fileId)
+        if(!removed)throw Error('附件不存在')
+        if(removed.supplied)throw Error('任务审图时使用的截图不能替换')
+        detach.run(p.fileId,t.id)
+        record.files=record.files.filter(f=>f.id!==p.fileId)
+        record.verdict='pending'
+      }else throw Error('验收操作无效')
+      record.version++
+      write.run(t.id,JSON.stringify(record))
+      t.verdict=record.verdict
+      save(t)
+      db.exec('RELEASE review_task')
+      return {...record,stale:current.stale,staleEntries:current.staleEntries,verdict:current.stale.length?'stale':record.verdict}
+    }catch(error){
+      db.exec('ROLLBACK TO review_task; RELEASE review_task')
+      throw error
+    }
+  }
+  return {capture,dispatch}
+}
