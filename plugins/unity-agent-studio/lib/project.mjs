@@ -151,14 +151,17 @@ async function inspectGit(cwd, forceText) {
   const files = status.out.split(/\r?\n/).filter(Boolean);
   const repo = status.ok || head.ok;
   const dirty = files.length > 0;
-  let reason = '';
-  if (status.notRepo && head.notRepo) reason = '项目未纳入 Git 管理';
-  else if (!status.ok || !head.ok) reason = '无法确认 Git 状态，请检查 Git 环境与仓库权限';
-  else if (dirty) reason = '工作区有未提交改动，请先确认并处理';
-  else if (!branch) reason = '当前处于分离 HEAD 状态';
-  else if (/^(main|master|develop)$/i.test(branch)) reason = '受保护分支，禁止直接改动';
-  else if (!/^(feat|fix|chore|agent)\/.+/.test(branch)) reason = '请选择 feat/、fix/、chore/ 或 agent/ 任务分支';
-  else if (!forceText) reason = '未确认 Unity 资源序列化为 Force Text';
+  const warnings = [];
+  if (status.notRepo && head.notRepo) warnings.push('项目未纳入 Git 管理');
+  else {
+    if (!status.ok || !head.ok) warnings.push('无法确认 Git 状态，请检查 Git 环境与仓库权限');
+    if (dirty) warnings.push('工作区有未提交改动（' + files.length + ' 项）');
+    if (head.ok && !branch) warnings.push('当前处于分离 HEAD 状态');
+    else if (/^(main|master|develop)$/i.test(branch)) warnings.push('当前位于受保护分支 ' + branch);
+    else if (branch && !/^(feat|fix|chore|agent)\/.+/.test(branch)) warnings.push('分支未使用 feat/、fix/、chore/ 或 agent/ 前缀');
+  }
+  if (!forceText) warnings.push('未确认 Unity 资源序列化为 Force Text');
+  const reason = warnings.join('。');
   return { repo, branch, dirty, files, writable: !reason, reason };
 }
 

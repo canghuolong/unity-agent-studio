@@ -7,7 +7,7 @@ const options=[
  ['isolated',FolderLock,'只使用本机技能，不提供项目目录、项目技能、知识库和开发规范，不启用 Unity CLI 或 MCP 服务。团队仍共享阶段结论。'],
  ['read',FolderOpen,'可以检查已连接的项目和源代码，文件沙箱保持只读。'],
  ['write',FilePenLine,'默认只读。连接项目后，单人任务可选择「允许写入」并确认。'],
- ['full',ShieldAlert,'单人任务经你确认后，可读写工作目录外的文件、访问网络，执行命令时不再逐条询问。']
+ ['full',ShieldAlert,'保存后，单人任务发送即执行，可读写工作目录外的文件、运行命令并联网。每个项目首次使用时提醒一次。']
 ]
 const efforts={minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高',ultra:'Ultra',persistent:'持续'}
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
@@ -195,7 +195,7 @@ export function Agents({role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,se
       <div className="am-note"><Info/>工作台按项目路径匹配编辑器。已选工具不可用时，任务会报告错误。</div>
    </>:<><div className="between"><label>执行权限</label><small>当前选择 · {accessNames[form.access]}</small></div>
      <div className="am-access">{options.map(([k,C,desc])=><label key={k} className={'am-check mode'+(k==='full'?' am-full':'')+(form.access===k?' chosen':'')}><C/><div><strong>{accessNames[k]}</strong><small>{desc}</small></div><input type="radio" name="access" value={k} checked={form.access===k} onChange={()=>{if(k==='isolated'&&(toolCount||selectedProject))show('isolate');else fields({access:k})}}/></label>)}</div>
-     <div className="am-note"><LockKeyhole/>团队协作和截图复核始终只读。已连接项目时，写入和完全权限任务都要通过 Git 与 Force Text 检查。工具仍按「工具」页配置。</div>
+     <div className="am-note"><LockKeyhole/>团队协作和截图复核始终只读。Git 和 Force Text 检查只限制普通写入，完全权限下仅作提醒。工具按「工具」页配置。</div>
    </>}
   </fieldset>
   <footer className="am-footer">

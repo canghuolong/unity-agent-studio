@@ -96,7 +96,7 @@ function Project({data,close,update}){
  {data.projects.some(r=>r.path!==data.path&&!items.includes(r.path))&&<div className="ws-recent"><small>最近项目</small>{data.projects.filter(r=>r.path!==data.path&&!items.includes(r.path)).slice(0,5).map(r=><button key={r.path} disabled={wait} onClick={()=>change(r.path)} title={r.path}><FolderOpen/><span>{shortName(r.path)}<small>{r.path}</small></span><ArrowRight/></button>)}</div>}
  {items.map(i=><button className="link path" key={i} onClick={()=>setPath(i)}>{i}</button>)}
  <p>选择包含 Assets 和 ProjectSettings 的目录。Unity CLI 按完整路径匹配编辑器，不会自动打开项目或切换分支。</p>
- {p&&<div className="health"><strong>{projectName(p)} · Unity {p.version}</strong><div><GitBranch/>{p.git.branch||'无分支'}<span>{p.forceText?'Force Text':'未确认 Force Text'}</span></div><p>{p.git.reason||'当前分支干净，已通过项目写入检查。写入仍需你确认本次任务。'}</p></div>}
+ {p&&<div className="health"><strong>{projectName(p)} · Unity {p.version}</strong><div><GitBranch/>{p.git.branch||'无分支'}<span>{p.forceText?'Force Text':'未确认 Force Text'}</span></div><p>{p.git.reason||'当前分支干净，已通过项目写入检查。普通写入需逐次确认。'}</p></div>}
  {error&&<p className="warning">{error}</p>}
  <div className="right">{data.path&&<button disabled={wait} onClick={()=>change('')}>断开项目</button>}<button className="primary" disabled={!path.trim()||wait} onClick={()=>change(path)}>{wait?'检测中…':'连接项目'}</button></div></Sheet>
 }
@@ -189,12 +189,12 @@ function App(){
   if(!draft.trim()||sending||demo)return
   if(confirmed&&approval.current!==approvalKey){show('');fail('任务、角色权限或项目已变化，请重新核对后发送。');return}
   if(write&&!canWrite){show('');return}
-  if(!confirmed&&(write||team||runOptions.visual)){approval.current=approvalKey;show('confirm');return}
+  if(!confirmed&&((write&&!fullAccess)||team||runOptions.visual)){approval.current=approvalKey;show('confirm');return}
   approval.current=null
   wait(true);fail('');show('')
   try{
    const {criteria,verifyEntries,knowledgeIds,learn,visual,independent}=runOptions
-   const r=await rpc('start',{path:data.path,criteria,verifyEntries,knowledgeIds,learn,visual:visual?.base64,independent,confirmImage:!!visual&&confirmed,includeAudio:team&&includeAudio,renderAudio:makeSound,contextRevision:runOptions.contextRevision??data.context?.revision,contextToken:runOptions.contextToken??data.context?.token,role,prompt:draft,team,writable:write,fullAccess,confirmFullAccess:fullAccess&&confirmed,revisions:data.agents?Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision])):undefined,branch:write?data.project?.git?.branch:undefined})
+   const r=await rpc('start',{path:data.path,criteria,verifyEntries,knowledgeIds,learn,visual:visual?.base64,independent,confirmImage:!!visual&&confirmed,includeAudio:team&&includeAudio,renderAudio:makeSound,contextRevision:runOptions.contextRevision??data.context?.revision,contextToken:runOptions.contextToken??data.context?.token,role,prompt:draft,team,writable:write,fullAccess,revisions:data.agents?Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision])):undefined,branch:write?data.project?.git?.branch:undefined})
    epoch.current++;text('');setOptions({});go(role,r.id)
   }catch(e){fail(e.message)}finally{wait(false)}
  }
@@ -210,7 +210,7 @@ function App(){
  const configuredFull=single&&settings?.access==='full'
  const fullAccess=configuredFull&&grant!==false
  const write=fullAccess||(single&&eligible&&grant===true)
- const canWrite=single&&(eligible||configuredFull)&&(data.path?project?.git?.writable&&project?.forceText:configuredFull)
+ const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
  const approvalKey=JSON.stringify([data.path,role,settings?.revision,project?.git?.branch,fullAccess,write,team,includeAudio,makeSound,!!runOptions.visual,draft])
  const openProject=()=>{if(!demo){toggle(false);show('project')}}
  const heading=({projects:'项目管理',knowledge:'项目知识库',inbox:'知识审核',rules:'开发规范'})[page]||(page==='agents'?'Agent 管理':page==='home'?'团队总览':page==='history'?'任务记录':page==='git'?'项目变更':'Unity '+roles[role][0]+' Agent')
@@ -238,10 +238,14 @@ function App(){
  }
  const TaskList=({items})=><div className="card list">{items.map(t=><button key={t.id} onClick={()=>go(t.role,t.id)}><Icon role={t.role} size={16}/><div><strong>{t.prompt}</strong><small>{roles[t.role][0]} Agent · {time(t.created,true)}{t.parent?' · 子任务':t.team?' · 团队协作':''}{t.fullAccess&&' · 完全权限'}{t.status==='done'&&' · '+(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</small></div><Status value={t.status}/><ChevronRight/></button>)}{!items.length&&<div className="empty"><ClipboardList/>当前项目暂无任务</div>}</div>
  const Composer=<div className="composer">
-  {write&&!canWrite&&<div className="notice am-risk am-blocked" role="status"><ShieldAlert/><span>{fullAccess?'完全权限':'项目写入'}暂不可用。{project?.git?.reason||'请检查工作区和 Force Text'}。可切换为只读。</span><button className="link" disabled={spinning} onClick={refresh}>重新检查</button></div>}
+  {fullAccess&&!data.fullAccessUsed&&<div className="notice am-risk am-advice" role="status"><ShieldAlert/><div>
+   <strong>{project?'本项目':'独立空间'}首次使用完全权限</strong> · 发送后直接执行，可读写工作目录外的文件、运行命令并联网。只在首次使用时提醒。
+   {project?.git?.reason&&<div>{project.git.reason}。请保留已有改动并遵守项目规则。</div>}
+  </div></div>}
+  {write&&!canWrite&&<div className="notice am-risk am-advice" role="status"><ShieldAlert/><span>项目写入暂不可用。{project?.git?.reason||'请检查工作区和 Force Text'}。可切换为只读。</span><button className="link" disabled={spinning} onClick={refresh}>重新检查</button></div>}
   <textarea ref={input} placeholder={'给'+roles[role][0]+' Agent 分配任务…'} maxLength={6000} value={draft} disabled={sending} rows={2} onChange={e=>text(e.target.value)}
    onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
-  <div className="between"><div className="row choices"><span className={cls('subtle',fullAccess&&'am-risk')}>{fullAccess?<ShieldAlert/>:<LockKeyhole/>}{fullAccess?'完全权限':write?'项目写入':settings?.access==='isolated'?'独立目录':'只读'}</span>
+  <div className="between"><div className="row choices"><span className={cls('subtle',fullAccess&&'am-risk')} title={fullAccess?[data.path||data.scratch,project?.git?.reason].filter(Boolean).join('\n'):undefined}>{fullAccess?<ShieldAlert/>:<LockKeyhole/>}{fullAccess?'完全权限':write?'项目写入':settings?.access==='isolated'?'独立目录':'只读'}</span>
    {role==='lead'&&<button className={cls('option',team&&'on')} onClick={()=>{allow(false);group(!team);addAudio(false)}} title="5 个阶段，默认 7 次 Codex，可选音效"><UsersRound/>{team?'团队协作 · '+(includeAudio?8:7)+' 次':'团队协作'}{team&&<Check/>}</button>}
    {team&&<button className={cls('option',includeAudio&&'on')} aria-pressed={includeAudio} onClick={()=>addAudio(!includeAudio)}><AudioLines/>含音效{includeAudio&&<Check/>}</button>}
    {role==='audio'&&<button className={cls('option',makeSound&&'on')} aria-pressed={makeSound} onClick={()=>setSound(!makeSound)} title="控制本次是否启用工作台合成器，文件访问以权限标记为准"><AudioLines/>{makeSound?'生成 WAV':write?'不合成 WAV':'仅咨询'}</button>}
@@ -322,16 +326,14 @@ function App(){
   close={()=>show('')} Sheet={Sheet} apply={value=>{if(value.visual)allow(false);setOptions(value);show('')}}/>}
  {modal==='sound'&&<Sheet title="新建音效" onClose={()=>show('')}><SoundLab path={currentPath} go={go}/></Sheet>}
  {modal==='project'&&<Project data={data} close={()=>show('')} update={setProject}/>}
- {modal==='confirm'&&<Sheet title={fullAccess?'确认使用完全权限':runOptions.visual?'确认发送截图':team?'启动团队协作':'允许本次任务写入项目'} onClose={()=>show('')}>
+ {modal==='confirm'&&<Sheet title={runOptions.visual?'确认发送截图':team?'启动团队协作':'允许本次任务写入项目'} onClose={()=>show('')}>
   {runOptions.visual?<div className="wf-visual">
     <img className="wf-approval" src={'data:'+runOptions.visual.mime+';base64,'+runOptions.visual.base64} alt="确认发送的截图"/>
     <p>{runOptions.independent?'向美术和审查分别发送同一张图与共同适用的知识，发起 2 次只读 Codex 请求。两项任务独立运行，请分别查看或停止。':
       '将预览图交给'+roles[role][0]+' Agent，发起 1 次只读 Codex 请求。'}截图会随模型请求发送并保存在本机验收记录中，请确认没有敏感信息。</p>
-  </div>:fullAccess?<><div className="notice am-risk"><ShieldAlert/><div><strong>{roles[role][0]} Agent</strong> 可读写工作目录外的文件并访问网络。执行命令时不会逐条询问，文件变更可能无法撤销。</div></div>
-   <p className="am-scope">仅授权本次任务。{data.path?'启动前会复查分支、工作区和 Force Text。':'当前未连接 Unity 项目。'}下方是起始工作目录，文件访问范围可超出此目录。</p>
-  </>:<p>{team?'主控拆解后，'+(includeAudio?'策划、美术与音效并行':'策划与美术并行')+'、程序设计、测试与审查并行，最后由主控汇总。将发起最多 '+(includeAudio?8:7)+' 次只读 Codex 请求，消耗当前账户额度。':'Codex 可在工作区写入文件。工作台会在执行前复查分支、工作区和 Force Text。不会自动创建分支或提交。'}</p>}
-  <div className="health">{data.path||(fullAccess?data.scratch:'独立空间')}{write&&project&&<div><GitBranch/>{project.git.branch}</div>}</div>
-  <div className="right"><button onClick={()=>show('')}>取消</button><button className={cls('primary',fullAccess&&'am-confirm')} onClick={()=>submit(true)}>确认执行</button></div>
+  </div>:<p>{team?'主控拆解后，'+(includeAudio?'策划、美术与音效并行':'策划与美术并行')+'、程序设计、测试与审查并行，最后由主控汇总。将发起最多 '+(includeAudio?8:7)+' 次只读 Codex 请求，消耗当前账户额度。':'Codex 可在工作区写入文件。工作台会在执行前复查分支、工作区和 Force Text。不会自动创建分支或提交。'}</p>}
+  <div className="health">{data.path||'独立空间'}{write&&project&&<div><GitBranch/>{project.git.branch}</div>}</div>
+  <div className="right"><button onClick={()=>show('')}>取消</button><button className="primary" onClick={()=>submit(true)}>确认执行</button></div>
  </Sheet>}
  {modal==='stop'&&detail&&<Sheet title="停止任务" onClose={()=>show('')}><p>{detail.team||detail.parent?'主控和所有正在运行的子任务将一起停止。':'停止后会保留任务记录，不会自动回滚已经写入的文件。'}</p><div className="right"><button onClick={()=>show('')}>继续运行</button><button className="stop" onClick={stop}>停止任务</button></div></Sheet>}
  </div>

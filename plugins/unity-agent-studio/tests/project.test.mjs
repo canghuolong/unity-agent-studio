@@ -101,6 +101,16 @@ test('protected or detached branch, dirty tree, unreadable Git and missing Force
   assert.equal(git.writable, false);
   assert.equal(git.dirty, true);
   assert.deepEqual(git.files, [' M Assets/脚本.cs', '?? Assets/脚本.cs.meta']);
+  opts.branch = 'master';
+  opts.settings = 'm_SerializationMode: 0';
+  const combined = (await inspectProject(root)).git;
+  assert.match(combined.reason, /未提交改动.*2 项/);
+  assert.match(combined.reason, /受保护分支 master/);
+  assert.match(combined.reason, /Force Text/);
+  assert.doesNotMatch(combined.reason, /禁止|请先/);
+  assert.equal(combined.writable, false);
+  opts.branch = 'feat/test';
+  opts.settings = 'm_SerializationMode: 2';
   opts.status = '';
   for (const error of ['fatal: not a git repository', 'timeout']) {
     opts.error = error;

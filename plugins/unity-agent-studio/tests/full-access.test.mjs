@@ -11,15 +11,16 @@ async function setAccess(w,role,access,path=w.a) {
   const profile=(await w.send('agents',{path,scope})).profiles[role]
   return w.send('agent.save',{role,path,scope,revision:profile.revision,config:{...profile,access}})
 }
-const authorized=(role,revision=1)=>({role,branch,writable:true,fullAccess:true,confirmFullAccess:true,
+const authorized=(role,revision=1)=>({role,branch,writable:true,fullAccess:true,
   revisions:{[role]:revision},renderAudio:false})
 const spec={preset:'coin',durationMs:300,pitch:1,level:60,seed:75}
 
-test('all seven roles can select full access in their own project and run only after task confirmation',async t=>{
+test('all seven roles can send full-access tasks directly and share one reminder per project',async t=>{
   const w=workspace(t)
   await w.open(w.a)
   const initial=await w.send('state')
   assert.equal(roleIds.length,7)
+  assert.equal(initial.fullAccessUsed,false)
   for(const role of roleIds){
     assert.equal(initial.agents[role].access,role==='code'?'write':'read')
     const result=await setAccess(w,role,'full')
@@ -28,7 +29,9 @@ test('all seven roles can select full access in their own project and run only a
     assert.equal(readonly.profile.access,'read')
     assert.equal(w.calls.at(-1).writable,false)
     assert.notEqual(w.calls.at(-1).fullAccess,true)
+    assert.equal((await w.send('state')).fullAccessUsed,role!==roleIds[0])
     const task=await w.run(authorized(role))
+    assert.equal((await w.send('state')).fullAccessUsed,true)
     assert.equal(task.status,'done')
     assert.equal(task.fullAccess,true)
     assert.equal(task.profile.access,'full')
@@ -38,6 +41,7 @@ test('all seven roles can select full access in their own project and run only a
     assert.equal(req.writable,true)
     assert.equal(req.cwd,w.a)
     assert.match(req.instructions,/完全权限/)
+    assert.doesNotMatch(req.instructions,/已确认完全权限|发现未确认的改动/)
     assert.match(req.instructions,/AGENTS.md/)
     assert.doesNotMatch(req.instructions,/只读模式|仅限当前 Unity 项目/)
     assert.match((await w.send('acceptance.report',{path:w.a,id:task.id})).markdown,/完全权限/)
@@ -45,6 +49,7 @@ test('all seven roles can select full access in their own project and run only a
   w.restart()
   const state=await w.send('state')
   assert.equal(state.tasks.filter(t=>t.fullAccess).length,7)
+  assert.equal(state.fullAccessUsed,true)
   assert.equal((await w.send('history',{path:w.a})).items.filter(t=>t.fullAccess).length,7)
   for(const role of roleIds)assert.equal(state.agents[role].access,'full')
   const {profile}=await w.send('agent.reset',{path:w.a,scope:'project',role:'audio',revision:1})
@@ -53,6 +58,9 @@ test('all seven roles can select full access in their own project and run only a
   await w.open(w.b)
   const fresh=await w.send('state')
   assert.deepEqual(fresh.agents,initial.agents)
+  assert.equal(fresh.fullAccessUsed,false)
+  await w.open(w.a)
+  assert.equal((await w.send('state')).fullAccessUsed,true)
 })
 
 test('standalone full access starts in scratch, preserves current projects and seeds new projects from global choices',async t=>{
@@ -65,12 +73,14 @@ test('standalone full access starts in scratch, preserves current projects and s
   assert.equal(task.profile.access,'full')
   assert.equal(w.calls[0].cwd,join(w.profile,'scratch'))
   assert.equal(w.calls[0].fullAccess,true)
+  assert.equal((await w.send('state')).fullAccessUsed,true)
   assert.equal(task.context,undefined)
   assert.doesNotMatch(w.calls[0].instructions,/不搜索或读取项目目录/)
   await w.open(w.a)
   assert.equal((await w.send('state')).agents.audio.access,'read')
   await w.open(w.b)
   assert.equal((await w.send('state')).agents.audio.access,'full')
+  assert.equal((await w.send('state')).fullAccessUsed,false)
   assert.equal((await w.send('state')).agents.art.access,'read')
 })
 
@@ -90,23 +100,64 @@ test('missing, forged, stale and mixed permissions cannot dispatch an unrestrict
   await assert.rejects(w.run(authorized('art',2)))
   assert.equal(w.calls.length,0)
   assert.equal((await w.send('state')).tasks.length,0)
+  assert.equal((await w.send('state')).fullAccessUsed,false)
 })
 
-test('project permission gates still verify Force Text, branch, clean status and root just before the run',async t=>{
+test('Git and Force Text warnings allow full access, but ordinary workspace writes stay gated',async t=>{
+  const dirty='工作区有未提交改动（3 项）'
+  const cases=[
+    ['master',dirty+'。当前位于受保护分支 master',true],
+    ['main','当前位于受保护分支 main',true],
+    ['develop','当前位于受保护分支 develop',true],
+    [branch,dirty,true],
+    [branch,'未确认 Unity 资源序列化为 Force Text',false],
+    ['custom','非任务分支',true],
+    ['','当前处于分离 HEAD 状态',true],
+    ['','项目未纳入 Git 管理',true],
+    ['','无法确认 Git 状态',true]
+  ]
+  let current
+  const w=workspace(t,{inspect:async path=>({path,version:'6000.3.24f1',forceText:current[2],
+    git:{writable:false,branch:current[0],reason:current[1]}})})
+  current=cases[0]
+  await w.open(w.a)
+  await setAccess(w,'audio','full')
+  for(current of cases){
+    const [branch,reason]=current
+    await w.send('refresh')
+    await assert.rejects(w.run({role:'code',writable:true,branch}),/写入权限/)
+    const task=await w.run({...authorized('audio'),branch})
+    assert.equal(task.status,'done',task.error)
+    assert.ok(task.logs.some(e=>e.text.includes(reason)))
+    assert.equal(w.calls.at(-1).fullAccess,true)
+    assert.match(w.calls.at(-1).instructions,/保留已有改动/)
+    assert.ok(!task.logs.some(e=>e.text.includes('本次已确认')))
+  }
+  assert.equal(w.calls.length,cases.length)
+})
+
+test('last-minute changes are advisory for full access, but a different target is rejected',async t=>{
   let change={}
   const w=workspace(t,{inspect:async path=>({path,version:'6000.3.24f1',forceText:true,git:{writable:true,branch},...change})})
   await w.open(w.a)
   await setAccess(w,'audio','full')
-  for(change of [{forceText:false},{git:{writable:false,branch}},{git:{writable:true,branch:'feat/other'}},{path:w.b}]){
-    await w.send('refresh').catch(()=>{})
-    await assert.rejects(w.run(authorized('audio')))
+  for(change of [{git:{writable:true,branch:'feat/other'}},{path:w.b}]){
+    const task=await w.run(authorized('audio'))
+    assert.equal(task.status,'failed')
     change={}
     await w.send('refresh')
   }
-  change={forceText:false}
-  const task=await w.run(authorized('audio'))
-  assert.equal(task.status,'failed')
   assert.equal(w.calls.length,0)
+  change={forceText:false,git:{writable:false,branch,reason:'工作区有未提交改动。未确认 Force Text'}}
+  const task=await w.run(authorized('audio'))
+  assert.equal(task.status,'done')
+  assert.ok(task.logs.some(e=>e.text.includes('未提交改动。未确认 Force Text')))
+  assert.equal(w.calls.length,1)
+  change={}
+  await w.send('refresh')
+  change={forceText:false}
+  assert.equal((await w.run({role:'code',writable:true,branch})).status,'failed')
+  assert.equal(w.calls.length,1)
 })
 
 test('team collaboration and visual review stay read only even with full profiles',async t=>{
