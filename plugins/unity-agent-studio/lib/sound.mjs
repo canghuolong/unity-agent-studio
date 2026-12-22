@@ -1,4 +1,6 @@
 import {createHash} from 'node:crypto'
+import {mkdtempSync,writeFileSync,unlinkSync,rmdirSync,lstatSync} from 'node:fs'
+import {join} from 'node:path'
 import {presets,renderTool,validInput} from './studio-tools.mjs'
 
 const rate=48000, tau=Math.PI*2
@@ -100,6 +102,35 @@ export function synth(spec) {
     rate,bits:16,channels:1,bytes:wav.length,peaks,peakDb:Math.round(Math.log10(level/100)*200)/10,
     rmsDb:Math.round(Math.log10(Math.sqrt(energy/count)/32767)*200)/10}
   return {meta,wav}
+}
+
+// Only a confirmed writable audio turn receives paths to its own renders.
+// The host never chooses a Unity destination or replaces a project asset.
+export function temporarySounds(scratch){
+  let folder,identity
+  const files=[]
+  return {
+    provide(clip){
+      if(!folder){
+        folder=mkdtempSync(join(scratch,'sfx-'))
+        identity=lstatSync(folder)
+      }
+      const file=join(folder,(files.length+1)+'-'+clip.meta.name)
+      writeFileSync(file,clip.wav,{flag:'wx',mode:0o600})
+      files.push(file)
+      return file
+    },
+    close(){
+      if(!folder)return
+      const info=lstatSync(folder,{throwIfNoEntry:false})
+      if(!info)return
+      if(!info.isDirectory()||info.ino!==identity.ino||info.dev!==identity.dev)throw Error('临时目录已改变')
+      for(const file of files){
+        try{unlinkSync(file)}catch(error){if(error.code!=='ENOENT')throw error}
+      }
+      rmdirSync(folder)
+    }
+  }
 }
 
 // Binary payloads stay out of task polling and agent prompts.

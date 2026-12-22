@@ -23,7 +23,7 @@ function normalize(input) {
   const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
   check(prompt.length > 0 && prompt.length <= 6000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(prompt),
     '角色提示词应为 1 至 6000 字的有效文本')
-  check(['isolated', 'read', 'write'].includes(access), '项目访问权限无效')
+  check(['isolated', 'read', 'write', 'full'].includes(access), '项目访问权限无效')
   check(model === '' || identifier(model), '模型标识无效')
   check(effort === '' || identifier(effort, 64), '推理强度无效')
   check(model || !effort, '使用默认模型时请同时使用默认推理强度')
@@ -116,6 +116,12 @@ export function createProfiles(db, roles, path = '') {
   function requireRole(role) {
     check(typeof role === 'string' && initial.has(role), '请选择有效的角色')
   }
+  // Early 1.6 profiles can have a frozen copy of this exact built-in prompt.
+  // Leave custom prompts, saved revisions and database rows untouched.
+  const oldAudioPrompt='音效。根据游戏事件的材质、动作、反馈时长和听感设计原创音效。使用工作台合成器制作可试听的 WAV，说明变体差异、触发时机、Unity 导入与混音建议。不得虚构音频、调用外部音频服务或修改工程。'
+  function currentPrompt(role,value) {
+    return role==='audio' && value.prompt===oldAudioPrompt ? {...value,prompt:roles.audio} : value
+  }
   function get(role, original = false) {
     requireRole(role)
     const row = original ? null : read.get(...key(role))
@@ -128,7 +134,7 @@ export function createProfiles(db, roles, path = '') {
     if (value.pipeline === undefined && Array.isArray(value.mcp) && value.mcp.includes('unityMCP')) {
       value = { ...value, mcp: value.mcp.filter(name => name !== 'unityMCP'), pipeline: true }
     }
-    return { ...normalize(value), revision: row?.revision ?? 0 }
+    return { ...currentPrompt(role,normalize(value)), revision: row?.revision ?? 0 }
   }
   function persist(role, value, revision) {
     requireRole(role)
@@ -143,8 +149,7 @@ export function createProfiles(db, roles, path = '') {
     defaults: () => Object.fromEntries(ids.map(role => [role, get(role, true)])),
     save(role, config, revision, catalog) {
       requireRole(role)
-      const clean = normalize(config)
-      check(role !== 'audio' || clean.access !== 'write', '音效 Agent 仅将 WAV 保存到工作台，不申请项目写入权限')
+      const clean = currentPrompt(role,normalize(config))
       if (Object.hasOwn(config, 'revision')) check(config.revision === revision, conflict)
       bind(clean, catalog)
       return persist(role, clean, revision)

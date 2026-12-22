@@ -72,6 +72,7 @@ function report(t,r) {
   const lines=['# 任务验收报告','','- 任务 ID '+t.id,'- 角色 '+t.role,
     '- 结论 '+labels[r.verdict],'- 生成时间 '+new Date().toISOString(),
     '- 任务 '+t.prompt,'- 交付摘要指纹 SHA-256 '+digest(t.result)]
+  if(t.profile?.access)lines.push('- 执行权限 '+({full:'完全权限',write:'工作区写入',read:'只读项目',isolated:'独立目录'}[t.profile.access]||'未知'))
   if(t.peer)lines.push('- 同图独立核对任务 '+t.peer.id)
   if(r.legacy)lines.push('- 历史任务缺少运行时快照')
   if(r.stale.length)lines.push('- 需复验的内容 '+r.stale.join('，'))

@@ -21,11 +21,11 @@ export function publicCatalog(catalog) {
 }
 export const emptyCatalog=()=>({models:[],skills:[],mcp:[],warnings:[]})
 export const needsCatalog=profile=>!!(profile?.model||profile?.skills?.length||profile?.mcp?.length)
-export function snapshot(profile,writable,projectAttached) {
+export function snapshot(profile,writable,projectAttached,fullAccess=false) {
   return {
     revision:profile.revision,pipeline:profile.pipeline,
     model:profile.model,effort:profile.effort,
     skills:profile.skills.map(s=>s.name),mcp:profile.mcp.map(m=>m.name),
-    access:!projectAttached?'isolated':writable?'write':'read'
+    access:fullAccess?'full':!projectAttached?'isolated':writable?'write':'read'
   }
 }

@@ -116,7 +116,7 @@ function skillRules(inventory, selected, existing, cwd) {
   return [...(existing || []), ...disabled];
 }
 
-function session({ cwd, prompt, image, writable, signal, onEvent, probe = false, pipeline, renderSound, proposeKnowledge,
+function session({ cwd, prompt, image, writable, fullAccess = false, signal, onEvent, probe = false, pipeline, renderSound, proposeKnowledge,
   model = '', effort = '', skills = [], mcp = [], instructions = '' }) {
   if (signal?.aborted) throw abortError();
   const hasPipeline = typeof pipeline === 'function';
@@ -125,7 +125,7 @@ function session({ cwd, prompt, image, writable, signal, onEvent, probe = false,
   if (typeof proposeKnowledge === 'function') tools.set(proposalTool.name, [proposalTool, proposeKnowledge]);
   const dynamicTools = [...(hasPipeline ? pipelineTools : []), ...Array.from(tools.values(), ([tool]) => tool)];
   const env = codexEnvironment();
-  const sandbox = writable ? 'workspace-write' : 'read-only';
+  const sandbox = fullAccess ? 'danger-full-access' : writable ? 'workspace-write' : 'read-only';
   const child = cp.spawn(executable(), [
     'app-server', '--stdio', '--disable', 'plugins', '--disable', 'apps', '--disable', 'skill_mcp_dependency_install',
     ...(mcp.length ? ['--disable', 'mcp_lazy_stdio_startup'] : []),
@@ -194,7 +194,7 @@ function session({ cwd, prompt, image, writable, signal, onEvent, probe = false,
     signal?.addEventListener('abort', abort, { once: true });
     timeout(probe ? 12000 : 60000, 'Codex 启动超时，请检查 CLI 和登录状态。');
 
-    const policy = writable
+    const policy = fullAccess ? { type: 'dangerFullAccess' } : writable
       ? { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true }
       : { type: 'readOnly', networkAccess: false };
     function response(id, data) {
@@ -229,15 +229,25 @@ function session({ cwd, prompt, image, writable, signal, onEvent, probe = false,
               ...(effort && { model_reasoning_effort: effort }),
               skills: { config: skillRules(data, skills, previousRules, cwd) },
               mcp_servers: overrides,
-              sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true },
+              ...(!fullAccess && { sandbox_workspace_write: {
+                writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true,
+              } }),
               shell_environment_policy: { inherit: 'core', ignore_default_excludes: false },
             },
           });
         }
         case 4: {
           const s = data.sandbox;
-          if (!data.thread?.id || data.approvalPolicy !== 'never' || s?.type !== policy.type || s.networkAccess !== false ||
-              (writable && (s.writableRoots?.length !== 0 || !s.excludeTmpdirEnvVar || !s.excludeSlashTmp))) {
+          // A full-access response has no workspace roots or network switch.
+          // Keep the existing strict sandbox checks for every other task.
+          const matches = s?.type === policy.type && (fullAccess
+            ? s.networkAccess !== false && s.writableRoots === undefined
+            : s.networkAccess === false && (!writable ||
+              (s.writableRoots?.length === 0 && s.excludeTmpdirEnvVar && s.excludeSlashTmp)));
+          if (writable && !fullAccess && s?.type === 'readOnly') {
+            throw new Error('已申请工作区写入，Codex 只返回了只读权限，任务已停止。请检查本机 Codex 沙箱设置和项目权限。');
+          }
+          if (!data.thread?.id || data.approvalPolicy !== 'never' || !matches) {
             throw new Error('Codex 返回的权限与所选沙箱不一致，已中止。');
           }
           if (model && data.model !== model) throw new Error('实际模型与角色选择不符，请刷新模型目录。');
@@ -275,7 +285,7 @@ function session({ cwd, prompt, image, writable, signal, onEvent, probe = false,
           }
           onEvent({ type: 'thread', threadId });
           if (done) return;
-          log(writable ? '已连接 Codex · 工作区可写' : '已连接 Codex · 只读');
+          log(fullAccess ? '已连接 Codex · 完全权限' : writable ? '已连接 Codex · 工作区可写' : '已连接 Codex · 只读');
           if (done) return;
           return request(6, 'turn/start', {
             threadId, ...(model && { model }), ...(effort && { effort }),
@@ -368,12 +378,13 @@ export async function checkCodex() {
   catch (error) { return { available: false, version: '', detail: error.message }; }
 }
 
-export async function runCodex({ cwd, prompt, image, writable = false, signal, onEvent = () => {},
+export async function runCodex({ cwd, prompt, image, writable = false, fullAccess = false, signal, onEvent = () => {},
   model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge }) {
   if (!isAbsolute(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请选择有效的项目绝对路径。');
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('请输入任务内容。');
+  if (typeof fullAccess !== 'boolean' || (fullAccess && writable !== true)) throw new Error('完全权限需要明确的可写任务授权。');
   if (image !== undefined && (writable || typeof image !== 'string' || image.length > 233000 ||
     !/^data:image\/(png|jpeg);base64,[\w+/]+={0,2}$/.test(image))) throw new Error('审图只接受只读任务中的本机截图。');
-  return session({ cwd: resolve(cwd), prompt, image, writable: writable === true, signal, onEvent,
+  return session({ cwd: resolve(cwd), prompt, image, writable: writable === true, fullAccess, signal, onEvent,
     model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge });
 }

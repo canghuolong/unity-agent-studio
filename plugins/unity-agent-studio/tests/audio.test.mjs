@@ -74,7 +74,7 @@ test('invalid recipes and cross-project requests cannot create sounds or files',
   assert.deepEqual(readdirSync(w.a).sort(),['Assets','ProjectSettings','docs'])
 })
 
-test('audio Agent renders into its task, enforces four clips, and cannot write to a Unity project', async t=>{
+test('audio Agent renders into its task, enforces four clips, and defaults to read-only access', async t=>{
   const w=workspace(t,{run:async r=>{
     if (!r.renderSound) return {result:'普通答复'}
     for (let seed=1;seed<=4;seed++) await r.renderSound({...params,seed})
@@ -94,8 +94,10 @@ test('audio Agent renders into its task, enforces four clips, and cannot write t
   await w.run()
   assert.equal(w.calls[1].renderSound,undefined)
   const profile=(await w.send('agents',{path:w.a,scope:'project'})).profiles.audio
-  await assert.rejects(w.send('agent.save',{path:w.a,scope:'project',role:'audio',revision:0,
-    config:{...profile,access:'write'}}),/音效/)
+  const saved=await w.send('agent.save',{path:w.a,scope:'project',role:'audio',revision:0,
+    config:{...profile,access:'write'}})
+  assert.equal(saved.profile.access,'write')
+  assert.equal((await w.run({role:'audio'})).writable,false)
 })
 
 test('audio delivery requires a real clip when requested, discussion mode remains read only',async t=>{

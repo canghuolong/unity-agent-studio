@@ -1,12 +1,13 @@
 import React,{useState,useEffect,useRef} from 'react'
-import {Check,CheckCheck,RefreshCw,RotateCcw,SlidersHorizontal,Blocks,Plug,ShieldCheck,Search,Copy,Info,LoaderCircle,FolderOpen,FolderLock,FilePenLine,ChevronRight,X,LockKeyhole,TriangleAlert,Layers3,Import} from 'lucide-react'
+import {Check,CheckCheck,RefreshCw,RotateCcw,SlidersHorizontal,Blocks,Plug,ShieldCheck,Search,Copy,Info,LoaderCircle,FolderOpen,FolderLock,FilePenLine,ShieldAlert,ChevronRight,X,LockKeyhole,TriangleAlert,Layers3,Import} from 'lucide-react'
 import {rpc} from './bridge'
 const tabs=[['提示词与模型',SlidersHorizontal],['Skills',Blocks],['工具',Plug],['权限',ShieldCheck]]
-export const accessNames={isolated:'独立目录',read:'只读项目',write:'可申请写入'}
+export const accessNames={isolated:'独立目录',read:'只读项目',write:'可申请写入',full:'完全权限'}
 const options=[
  ['isolated',FolderLock,'只使用本机技能，不提供项目目录、项目技能、知识库和开发规范，不启用 Unity CLI 或 MCP 服务。团队仍共享阶段结论。'],
  ['read',FolderOpen,'可以检查已连接的项目和源代码，文件沙箱保持只读。'],
- ['write',FilePenLine,'可在单人任务中申请写入。每次发送前仍需选择「允许写入」并确认。']
+ ['write',FilePenLine,'默认只读。连接项目后，单人任务可选择「允许写入」并确认。'],
+ ['full',ShieldAlert,'单人任务经你确认后，可读写工作目录外的文件、访问网络，执行命令时不再逐条询问。']
 ]
 const efforts={minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高',ultra:'Ultra',persistent:'持续'}
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
@@ -103,7 +104,7 @@ export function Agents({role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,se
  function open(k){if(k===role||saving)return;selectRole(k);panel.current?.closest('main')?.scrollTo(0,0)}
  function loadOther(v){
    const sample={prompt:v.prompt,model:v.model,effort:v.effort,access:v.access,skills:v.skills,mcp:v.mcp,pipeline:v.pipeline===undefined?false:v.pipeline}
-   if(typeof sample.pipeline!=='boolean'||!['read','write','isolated'].includes(sample.access)||!['model','prompt','effort'].every(k=>typeof sample[k]==='string')||
+   if(typeof sample.pipeline!=='boolean'||typeof sample.access!=='string'||!Object.hasOwn(accessNames,sample.access)||!['model','prompt','effort'].every(k=>typeof sample[k]==='string')||
     !['skills','mcp'].every(k=>Array.isArray(sample[k])&&sample[k].every(x=>typeof x==='string'&&!rejectKeys.includes(x))))throw Error('无法读取这段配置，请粘贴本工作台导出的 JSON。')
    const legacy=sample.mcp.includes('unityMCP')
    if(legacy){
@@ -192,12 +193,13 @@ export function Agents({role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,se
        {s.tools.length>0&&<div className="am-tools">{s.tools.map(t=><code key={t}>{t}</code>)}</div>}</div>
       </label>})}{!mcp.length&&<p>没有找到已启用的 MCP 服务。</p>}</div>
       <div className="am-note"><Info/>工作台按项目路径匹配编辑器。已选工具不可用时，任务会报告错误。</div>
-   </>:<><div className="between"><label>项目访问权限</label><small>当前选择 · {accessNames[form.access]}</small></div>
-     <div className="am-access">{options.filter(([k])=>role!=='audio'||k!=='write').map(([k,C,desc])=><label key={k} className={'am-check mode'+(form.access===k?' chosen':'')}><C/><div><strong>{accessNames[k]}</strong><small>{desc}</small></div><input type="radio" name="access" value={k} checked={form.access===k} onChange={()=>{if(k==='isolated'&&(toolCount||selectedProject))show('isolate');else fields({access:k})}}/></label>)}</div>
-     <div className="am-note"><LockKeyhole/>团队协作始终只读。写入任务必须通过 Git 与 Force Text 检查。此处不会授予 Git 提交、推送或编辑场景的权限。</div>
+   </>:<><div className="between"><label>执行权限</label><small>当前选择 · {accessNames[form.access]}</small></div>
+     <div className="am-access">{options.map(([k,C,desc])=><label key={k} className={'am-check mode'+(k==='full'?' am-full':'')+(form.access===k?' chosen':'')}><C/><div><strong>{accessNames[k]}</strong><small>{desc}</small></div><input type="radio" name="access" value={k} checked={form.access===k} onChange={()=>{if(k==='isolated'&&(toolCount||selectedProject))show('isolate');else fields({access:k})}}/></label>)}</div>
+     <div className="am-note"><LockKeyhole/>团队协作和截图复核始终只读。已连接项目时，写入和完全权限任务都要通过 Git 与 Force Text 检查。工具仍按「工具」页配置。</div>
    </>}
   </fieldset>
   <footer className="am-footer">
+   {dirty&&tab!==3&&form.access==='full'&&current.access!=='full'&&<div className="notice am-risk"><ShieldAlert/>草稿已选择完全权限，保存前请核对「权限」页。</div>}
    {stale?<div className="notice warning"><TriangleAlert/>其他窗口已更新角色。<button className="link" onClick={()=>show('reload')}>载入最新配置</button></div>:error?<div className="notice warning" role="alert">{error}</div>:invalidSkills?<div className="notice warning">{missingSkills.length?'请移除失效技能或刷新列表。':isolated&&selectedProject?'请移除项目技能或调整独立目录权限。':'技能最多选择 '+skillLimit+' 项。'}{tab!==1&&<button className="link" onClick={()=>changeTab(1)}>检查技能</button>}</div>:notice?<div className="am-success" role="status"><CheckCheck/>{notice}</div>:!valid?<div className="notice warning">请检查提示词、模型和不可用的技能或服务。</div>:null}
    <div className="between"><button className="am-reset" disabled={locked||stale} onClick={()=>show('reset')}><RotateCcw/>恢复默认</button><div className="row"><small>{dirty?'尚未保存':form.revision?'已生效 · v'+form.revision:'默认配置'}</small>{dirty&&<button disabled={locked} onClick={()=>{removeDraft(role);fail('');report('')}}>撤销</button>}
    <button className="primary" disabled={!dirty||locked||!valid||stale} onClick={()=>commit()}><Check/>{saving?'正在保存':'保存并生效'}</button></div></div>

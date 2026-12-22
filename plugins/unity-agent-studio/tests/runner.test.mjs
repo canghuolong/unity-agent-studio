@@ -121,6 +121,42 @@ test('only literal true enables writes, no command interpolation or permission e
   assert.deepEqual(turn.sandboxPolicy, { type: 'readOnly', networkAccess: false });
 });
 
+test('full access uses the explicit app-server sandbox at process, thread and turn levels', async t => {
+  const { run, sent, spawn, events } = fixture(t, { policy:{type:'dangerFullAccess'} });
+  await run({writable:true, fullAccess:true});
+  const args=spawn.mock.calls[0].arguments[1];
+  assert.ok(args.includes('sandbox_mode="danger-full-access"'));
+  const start=sent.find(m=>m.method==='thread/start').params;
+  assert.equal(start.sandbox,'danger-full-access');
+  assert.equal(start.approvalPolicy,'never');
+  assert.equal(start.config.sandbox_workspace_write,undefined);
+  assert.equal(start.config.mcp_servers.sample.enabled,false);
+  const turn=sent.find(m=>m.method==='turn/start').params;
+  assert.deepEqual(turn.sandboxPolicy,{type:'dangerFullAccess'});
+  assert.ok(events.some(e=>e.text?.includes('完全权限')));
+});
+
+test('an explicit full run cannot use a different sandbox or downgraded permission', async t => {
+  const { run, sent } = fixture(t, { policy:{type:'workspaceWrite',networkAccess:false,
+    writableRoots:[],excludeTmpdirEnvVar:true,excludeSlashTmp:true} });
+  await assert.rejects(run({writable:true,fullAccess:true}),/权限/);
+  assert.ok(!sent.some(m=>m.method==='turn/start'));
+});
+
+test('only literal opt-in on writable tasks can request full access', async t => {
+  const { run, spawn } = fixture(t);
+  await assert.rejects(run({fullAccess:true}),/权限/);
+  await assert.rejects(run({fullAccess:'true',writable:true}),/权限/);
+  await assert.rejects(run({fullAccess:true,writable:true,image:'data:image/png;base64,YQ=='}),/审图/);
+  assert.equal(spawn.mock.calls.length,0);
+});
+
+test('a workspace write downgraded to read-only has an actionable error and no model turn', async t => {
+  const {run,sent}=fixture(t,{policy:{type:'readOnly',networkAccess:false}});
+  await assert.rejects(run({writable:true}),/工作区写入.*只读/);
+  assert.ok(!sent.some(m=>m.method==='turn/start'));
+});
+
 test('writes are limited to the workspace', async t => {
   const { run, sent } = fixture(t);
   await run({ writable: true });
