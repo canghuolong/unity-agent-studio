@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.unity  merge=unityyamlmerge
+*.prefab merge=unityyamlmerge
+*.asset  merge=unityyamlmerge
+*.meta   merge=unityyamlmerge
+*.png binary
+*.jpg binary
+*.fbx binary
+*.mp4 binary

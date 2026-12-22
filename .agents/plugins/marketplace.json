@@ -1,0 +1,20 @@
+{
+  "name": "unity-workbench-local",
+  "interface": {
+    "displayName": "Unity 工作台 · 本地"
+  },
+  "plugins": [
+    {
+      "name": "unity-agent-studio",
+      "source": {
+        "source": "local",
+        "path": "./plugins/unity-agent-studio"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

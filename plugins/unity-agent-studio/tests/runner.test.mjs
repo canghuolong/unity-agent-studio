@@ -1,0 +1,399 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import cp from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { PassThrough, Writable } from 'node:stream';
+import { join } from 'node:path';
+import { mkdtempDisposableSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { checkCodex, runCodex } from '../lib/runner.mjs';
+
+const cwd = process.cwd();
+const prompt = '请检查 "hello" & echo $(whoami)\n不执行额外命令。';
+
+// Protocol transport only. No shell, installed Codex, network, or credentials required by these tests.
+function fixture(t, { turn, toolReply, policy, mcp = 'disabled', auth = true, startError, authError,
+  config = { mcp_servers: { sample: { enabled: true } } }, origins, inventory = [], status, start = {} } = {}) {
+  const original = process.env.CODEX_APP_RUNTIME_CLI_PATH;
+  process.env.CODEX_APP_RUNTIME_CLI_PATH = process.execPath;
+  t.after(() => {
+    if (original === undefined) delete process.env.CODEX_APP_RUNTIME_CLI_PATH;
+    else process.env.CODEX_APP_RUNTIME_CLI_PATH = original;
+  });
+  const sent = [], events = [];
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), exitCode: null });
+  const output = msg => child.stdout.write(JSON.stringify(msg) + '\n');
+  const emit = (method, params) => output({ method, params: { threadId: 'thread1', turnId: 'turn1', ...params } });
+  function handle({ id, method, params, result }) {
+    if (!method && result) return toolReply?.({ id, result, emit });
+    const ok = result => output({ id, result });
+    switch (method) {
+      case 'initialize': return ok({ userAgent: 'Codex Desktop/0.179.0 (Windows)' });
+      case 'account/read':
+        if (authError) return output({ id, error: { message: authError } });
+        return ok({ account: auth ? { type: 'chatgpt' } : null, requiresOpenaiAuth: true });
+      case 'config/read': return ok({ config, origins });
+      case 'skills/list': return ok({ data: [{ cwd, skills: inventory }] });
+      case 'thread/start':
+        if (startError) return output({ id, error: { message: startError } });
+        return ok({
+          thread: { id: 'thread1' }, approvalPolicy: 'never', ...start,
+          sandbox: policy ?? (params.sandbox === 'read-only'
+            ? { type: 'readOnly', networkAccess: false }
+            : { type: 'workspaceWrite', networkAccess: false, writableRoots: [], excludeSlashTmp: true, excludeTmpdirEnvVar: true }),
+        });
+      case 'mcpServerStatus/list': return ok(status ? status(params) : { data: [{ name: 'sample', runtimeStatus: mcp }] });
+      case 'turn/start':
+        ok({ turn: { id: 'turn1' } });
+        if (turn) turn({ emit, child, output });
+        else emit('turn/completed', { turn: { id: 'turn1', status: 'completed', items: [{ type: 'agentMessage', text: '已完成' }] } });
+    }
+  }
+  child.stdin = new Writable({
+    write(chunk, enc, next) {
+      const message = JSON.parse(chunk.toString());
+      sent.push(message);
+      queueMicrotask(() => handle(message));
+      next();
+    },
+    final(next) { queueMicrotask(() => { child.exitCode = 0; child.stdout.end(); child.emit('close', 0); }); next(); },
+  });
+  const spawn = t.mock.method(cp, 'spawn', () => child);
+  return { sent, events, spawn, run: options => runCodex({ cwd, prompt, onEvent: e => events.push(e), ...options }) };
+}
+
+test('checkCodex validates handshake and login, without starting a turn', async t => {
+  const { sent } = fixture(t);
+  assert.deepEqual(await checkCodex(), { available: true, version: '0.179.0' });
+  assert.deepEqual(sent.map(m => m.method), ['initialize', 'initialized', 'account/read']);
+});
+
+test('returns an actionable result when login is needed', async t => {
+  fixture(t, { auth: false });
+  const { available, detail } = await checkCodex();
+  assert.equal(available, false);
+  assert.match(detail, /登录/);
+});
+
+test('an account lookup timeout does not hide a working local app server', async t => {
+  fixture(t, { authError: 'request timed out' });
+  const { available, version, detail } = await checkCodex();
+  assert.ok(available);
+  assert.equal(version, '0.179.0');
+  assert.match(detail, /账号查询超时/);
+});
+
+test('tasks report authentication failures from Codex', async t => {
+  const { run } = fixture(t, { startError: '401 Unauthorized' });
+  await assert.rejects(run(), /登录/);
+});
+
+test('network failures include the correct startup phase', async t => {
+  const { run } = fixture(t, { startError: 'request timed out' });
+  await assert.rejects(run(), /创建会话/);
+});
+
+test('only literal true enables writes, no command interpolation or permission escalation', async t => {
+  const { run, spawn, sent } = fixture(t);
+  assert.deepEqual(await run({ writable: 'true' }), { result: '已完成', threadId: 'thread1' });
+  const [, args, opts] = spawn.mock.calls[0].arguments;
+  assert.equal(opts.shell, false);
+  assert.equal(opts.windowsHide, true);
+  assert.equal(opts.cwd, cwd);
+  assert.ok(!args.includes(prompt));
+  const start = sent.find(m => m.method === 'thread/start').params;
+  assert.ok(!sent.some(m => m.method === 'account/read'));
+  assert.equal(start.sandbox, 'read-only');
+  assert.equal(start.approvalPolicy, 'never');
+  assert.equal(start.config.mcp_servers.sample.enabled, false);
+  const turn = sent.find(m => m.method === 'turn/start').params;
+  assert.equal(turn.input[0].text, prompt);
+  assert.deepEqual(turn.sandboxPolicy, { type: 'readOnly', networkAccess: false });
+});
+
+test('writes are limited to the workspace', async t => {
+  const { run, sent } = fixture(t);
+  await run({ writable: true });
+  assert.deepEqual(sent.find(m => m.method === 'turn/start').params.sandboxPolicy,
+    { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true });
+});
+
+test('rejects an unsafe sandbox response before dispatch', async t => {
+  const { run, sent } = fixture(t, { policy: { type: 'dangerFullAccess' } });
+  await assert.rejects(run(), /权限/);
+  assert.ok(!sent.some(m => m.method === 'turn/start'));
+});
+
+test('rejects active MCP registrations before dispatch', async t => {
+  const { run, sent } = fixture(t, { mcp: 'connected' });
+  await assert.rejects(run(), /MCP/);
+  assert.ok(!sent.some(m => m.method === 'turn/start'));
+});
+
+test('shows public updates only and separates plans, diffs and the final response', async t => {
+  const plan = [{ step: '检查', status: 'inProgress' }];
+  const { run, events } = fixture(t, { turn({ emit }) {
+    emit('item/completed', { item: { type: 'reasoning', summary: ['private'] } });
+    emit('item/completed', { threadId: 'foreign', item: { type: 'agentMessage', phase: 'commentary', text: 'private' } });
+    emit('item/completed', { item: { type: 'commandExecution', command: 'private', aggregatedOutput: 'private', status: 'completed', exitCode: 0 } });
+    emit('item/completed', { item: { type: 'agentMessage', phase: 'commentary', text: '开始检查' } });
+    emit('turn/plan/updated', { plan });
+    emit('turn/diff/updated', { diff: '+token = private\n+public' });
+    emit('item/completed', { item: { type: 'agentMessage', phase: 'final_answer', text: '完成' } });
+    emit('turn/completed', { turn: { id: 'turn1', status: 'completed' } });
+  } });
+  assert.equal((await run()).result, '完成');
+  assert.deepEqual(events.find(e => e.type === 'plan')?.steps, plan);
+  assert.match(events.find(e => e.type === 'diff')?.diff, /public/);
+  assert.ok(events.some(e => e.text === '开始检查'));
+  assert.doesNotMatch(JSON.stringify(events), /private/);
+});
+
+test('an active AbortSignal sends turn/interrupt', async t => {
+  const controller = new AbortController();
+  const { run, sent } = fixture(t, { turn() { controller.abort(); } });
+  await assert.rejects(run({ signal: controller.signal }), { name: 'AbortError' });
+  assert.ok(sent.some(m => m.method === 'turn/interrupt' && m.params.turnId === 'turn1'));
+});
+
+test('cancelled or invalid tasks launch no processes', async t => {
+  const { run, spawn } = fixture(t);
+  await assert.rejects(run({ signal: AbortSignal.abort() }), { name: 'AbortError' });
+  await assert.rejects(run({ cwd: '.' }), /绝对路径/);
+  await assert.rejects(run({ prompt: '' }), /任务内容/);
+  assert.equal(spawn.mock.callCount(), 0);
+});
+
+test('denies unexpected approval requests', async t => {
+  const { run, sent } = fixture(t, { turn({ output }) { output({ id: 77, method: 'item/commandExecution/requestApproval' }); } });
+  await assert.rejects(run(), /权限/);
+  assert.ok(sent.some(m => m.id === 77 && m.error && !m.result));
+});
+
+test('turn and app-server failures propagate without exposing raw secrets', async t => {
+  const { run } = fixture(t, { turn({ emit }) {
+    emit('turn/completed', { turn: { id: 'turn1', status: 'failed', error: { message: 'failed. token=private' } } });
+  } });
+  await assert.rejects(run(), e => /failed/.test(e.message) && !/private/.test(e.message));
+});
+
+test('early exit rejects the pending task', async t => {
+  const { run } = fixture(t, { turn({ child }) { child.emit('close', 3); } });
+  await assert.rejects(run(), /提前退出/);
+});
+
+const chosen = { name: 'unity-test', path: join(cwd, 'one', 'SKILL.md') };
+const other = { name: 'unity-test', path: join(cwd, 'two', 'SKILL.md') };
+const inventory = [chosen, other].map(s => ({ ...s, enabled: true }));
+
+test('native project skills are attached by verified path and unselected siblings are disabled',async t=>{
+  const tmp=mkdtempDisposableSync(join(tmpdir(),'studio-turn-'));
+  t.after(()=>tmp.remove());
+  const dir=join(tmp.path,'.agents','skills','base','nested');
+  mkdirSync(dir,{recursive:true});
+  const path=join(dir,'SKILL.md');
+  writeFileSync(path,'fixture');
+  const skill={name:'nested',path,relativePath:'.agents/skills/base/nested/SKILL.md',source:'project',mode:'native'};
+  const {run,sent}=fixture(t,{inventory:[...inventory,{name:skill.name,path,scope:'repo',enabled:true}]});
+  await run({cwd:tmp.path,skills:[skill]});
+  const start=sent.find(m=>m.method==='thread/start').params;
+  assert.deepEqual(start.config.skills.config,inventory.map(s=>({path:s.path,enabled:false})));
+  assert.deepEqual(sent.find(m=>m.method==='turn/start').params.input.slice(1),[{type:'skill',name:'nested',path}]);
+});
+
+test('project name alone cannot bypass a stale role or path grant',async t=>{
+  const {run,sent}=fixture(t,{inventory:[{...chosen,enabled:true,scope:'repo'}]});
+  await assert.rejects(run({skills:[chosen]}),/所选 Skill 已移动、被禁用/);
+  assert.ok(!sent.some(m=>m.method==='thread/start'));
+});
+
+test('applies a role, selected model and explicit skill without replacing local guidance', async t => {
+  const { run, sent } = fixture(t, {
+    config: { developer_instructions: '上级规则' }, inventory,
+    start: { model: 'demo', reasoningEffort: 'high' },
+  });
+  await run({ instructions: '角色规则', model: 'demo', effort: 'high', skills: [chosen] });
+  const init = sent.find(m => m.method === 'initialize').params;
+  assert.equal(init.clientInfo.version, '1.4.1');
+  const start = sent.find(m => m.method === 'thread/start').params;
+  assert.equal(start.model, 'demo');
+  assert.match(start.developerInstructions, /上级规则[\s\S]+角色规则/);
+  assert.equal(start.config.model_reasoning_effort, 'high');
+  assert.deepEqual(start.config.skills.config, [{ path: other.path, enabled: false }]);
+  const turn = sent.find(m => m.method === 'turn/start').params;
+  assert.equal(turn.effort, 'high');
+  assert.equal(turn.model, 'demo');
+  assert.deepEqual(turn.input[1], { type: 'skill', ...chosen });
+  assert.ok(!sent.some(m => m.method.includes('write')));
+});
+
+test('blank defaults inherit the CLI model and disable unselected skills', async t => {
+  const { run, sent } = fixture(t, { inventory });
+  await run({ model: '', effort: '', skills: [], mcp: [] });
+  const start = sent.find(m => m.method === 'thread/start').params;
+  const turn = sent.find(m => m.method === 'turn/start').params;
+  assert.equal(start.model, undefined);
+  assert.equal(turn.effort, undefined);
+  assert.deepEqual(start.config.skills.config, inventory.map(({ path }) => ({ path, enabled: false })));
+});
+
+test('a stale, disabled or substituted skill cannot be dispatched by path', async t => {
+  const { run, sent } = fixture(t, { inventory: [{ ...chosen, enabled: false }, { ...other, enabled: true }] });
+  await assert.rejects(run({ skills: [chosen] }), /Skill/);
+  assert.ok(!sent.some(m => m.method === 'thread/start'));
+});
+
+test('a fallback to a different model is rejected', async t => {
+  const { run, sent } = fixture(t, { start: { model: 'other' } });
+  await assert.rejects(run({ model: 'demo' }), /实际模型/);
+  assert.ok(!sent.some(m => m.method === 'turn/start'));
+});
+
+const call = (id, change) => ({ id, method: 'item/tool/call', params: {
+  threadId: 'thread1', turnId: 'turn1', callId: 'call' + id, namespace: null,
+  tool: 'unity_console_status', arguments: {}, ...change,
+} });
+const complete = emit => emit('turn/completed', {
+  turn: { id: 'turn1', status: 'completed', items: [{ type: 'agentMessage', text: '查询结束' }] },
+});
+
+test('pipeline is disabled by default and a forged request cannot activate it', async t => {
+  const { run, sent } = fixture(t, { turn: ({ output }) => output(call(71)) });
+  await assert.rejects(run({ pipeline: true }), /权限/);
+  assert.deepEqual(sent[0].params.capabilities, {});
+  assert.ok(!sent.find(m => m.method === 'thread/start').params.dynamicTools);
+  assert.ok(sent.some(m => m.id === 71 && m.error));
+});
+
+test('enabled CLI answers only the two bound read-only tools without enabling MCP', async t => {
+  const requests = [], replies = [];
+  const { run, sent, events } = fixture(t, {
+    turn({ output }) {
+      output(call(72));
+      output(call(73, { tool: 'unity_find_gameobjects', arguments: { name: '主相机' } }));
+      output(call(74));
+    },
+    toolReply({ result, emit }) {
+      replies.push(result);
+      if (replies.length === 3) complete(emit);
+    },
+  });
+  await run({ pipeline: async (name, args) => {
+    requests.push([name, args]);
+    if (requests.length === 3) throw new Error('private error details');
+    return args.name ? { count: 1 } : { errors: 0 };
+  } });
+  assert.equal(sent[0].params.capabilities.experimentalApi, true);
+  const start = sent.find(m => m.method === 'thread/start').params;
+  assert.equal(start.config.mcp_servers.sample.enabled, false);
+  assert.deepEqual(start.dynamicTools.map(s => s.name), ['unity_console_status', 'unity_find_gameobjects']);
+  assert.ok(start.dynamicTools.every(s => s.type === 'function' && !s.inputSchema.additionalProperties));
+  assert.deepEqual(requests, [['unity_console_status', {}], ['unity_find_gameobjects', { name: '主相机' }], ['unity_console_status', {}]]);
+  assert.deepEqual(replies.map(r => r.success), [true, true, false]);
+  assert.deepEqual(replies.slice(0, 2).map(r => JSON.parse(r.contentItems[0].text)), [{ errors: 0 }, { count: 1 }]);
+  assert.doesNotMatch(JSON.stringify([sent, events]), /private/);
+});
+
+test('pipeline rejects cross-thread, cross-turn and malformed tool requests', async t => {
+  const bad = [
+    { threadId: 'other' }, { turnId: 'other' }, { namespace: 'forged' }, { tool: 'eval' },
+    { arguments: { path: '/other/project' } }, { arguments: [] }, { arguments: null },
+    ...[{}, { name: 'a', extra: true }, { name: false }, { name: 'a'.repeat(101) },
+      { name: '  ' }, { name: 'a\nb' }, { name: '--project-path' }].map(args => ({ tool: 'unity_find_gameobjects', arguments: args })),
+  ];
+  const replies = [];
+  const pipeline = t.mock.fn();
+  const { run } = fixture(t, {
+    turn: ({ output }) => bad.forEach((change, i) => output(call(80 + i, change))),
+    toolReply({ result, emit }) {
+      replies.push(result);
+      if (replies.length === bad.length) complete(emit);
+    },
+  });
+  await run({ pipeline });
+  assert.equal(pipeline.mock.callCount(), 0);
+  assert.ok(replies.every(r => !r.success));
+});
+
+test('cancelled Unity CLI queries never reply to a stopped turn', async t => {
+  const controller = new AbortController();
+  const { run, sent } = fixture(t, { turn: ({ output }) => output(call(75)) });
+  await assert.rejects(run({ signal: controller.signal, pipeline: async () => {
+    controller.abort();
+    return { errors: 0 };
+  } }), { name: 'AbortError' });
+  assert.ok(sent.some(m => m.method === 'turn/interrupt'));
+  assert.ok(!sent.some(m => m.id === 75));
+});
+
+const game = { name: 'opengame', tools: ['openmotion_list_skills', 'openmotion_get_skill'] };
+const localGame = { enabled: true, command: process.execPath };
+const trusted = { name: { type: 'user' } };
+const gameFixture = {
+  config: { mcp_servers: { opengame: localGame, unselected: { enabled: true } } },
+  origins: { 'mcp_servers.opengame.command': trusted },
+};
+const tools = { openmotion_list_skills: {}, openmotion_get_skill: {} };
+
+test('limits MCP access per tool, waits for lazy initialization and checks every page', async t => {
+  const { run, sent } = fixture(t, {
+    ...gameFixture,
+    status({ serverName, cursor }) {
+      if (serverName) return { data: [{ name: 'opengame', runtimeStatus: 'connected', tools }] };
+      if (cursor) return { data: [{ name: 'unselected', runtimeStatus: 'disabled' }] };
+      return { data: [{ name: 'opengame', runtimeStatus: 'notStarted' }], nextCursor: 'page2' };
+    },
+  });
+  await run({ mcp: [game] });
+  const grants = sent.find(m => m.method === 'thread/start').params.config.mcp_servers;
+  assert.deepEqual(grants, { opengame: { enabled: true, enabled_tools: game.tools }, unselected: { enabled: false } });
+  const checks = sent.filter(m => m.method === 'mcpServerStatus/list').map(m => m.params);
+  assert.equal(checks[1].cursor, 'page2');
+  assert.equal(checks[2].serverName, 'opengame');
+});
+
+for (const [why, registration, selection] of [
+  ['legacy Unity MCP', { enabled: true, url: 'http://127.0.0.1:8080/mcp' }, { name: 'unityMCP', tools: ['find_gameobjects'] }],
+  ['an unknown local service', localGame, { name: 'custom', tools: ['openmotion_get_skill'] }],
+  ['an off-device OpenGame URL', { ...localGame, url: 'https://example.invalid' }, game],
+  ['a disabled server', { ...localGame, enabled: false }, game],
+  ['a denied tool', { ...localGame, disabled_tools: ['openmotion_get_skill'] }, game],
+  ['expanding a narrower local grant', { ...localGame, enabled_tools: ['openmotion_get_skill'] }, game],
+  ['an empty allow list', localGame, { ...game, tools: [] }],
+  ['a write tool', localGame, { ...game, tools: ['manage_scene'] }],
+  ['workbench recursion', localGame, { name: 'unity-agent-studio', tools: ['open_unity_studio'] }],
+]) {
+  test('rejects ' + why + ' before launching the service', async t => {
+    const { run, sent } = fixture(t, {
+      ...gameFixture, config: { mcp_servers: { [selection.name]: registration } },
+    });
+    await assert.rejects(run({ mcp: [selection] }), /MCP|配置|本机/);
+    assert.ok(!sent.some(m => m.method === 'thread/start'));
+  });
+}
+
+test('rejects a project override of a user-owned MCP command', async t => {
+  const { run, sent } = fixture(t, {
+    config: { mcp_servers: { opengame: { command: process.execPath } } },
+    origins: {
+      'mcp_servers.opengame.command': trusted,
+      'mcp_servers.opengame.args.0': { name: { type: 'project' } },
+    },
+  });
+  await assert.rejects(run({ mcp: [{ name: 'opengame', tools: ['openmotion_get_skill'] }] }), /项目层/);
+  assert.ok(!sent.some(m => m.method === 'thread/start'));
+});
+
+for (const [why, snapshot] of [
+  ['extra tools', { runtimeStatus: 'connected', tools: { ...tools, edit: {} } }],
+  ['missing tools', { runtimeStatus: 'connected', tools: { openmotion_get_skill: {} } }],
+  ['connection failure', { runtimeStatus: 'failed', tools }],
+]) {
+  test('rejects a service reporting ' + why + ' before dispatch', async t => {
+    const { run, sent } = fixture(t, {
+      ...gameFixture, status: () => ({ data: [{ name: 'opengame', ...snapshot }] }),
+    });
+    await assert.rejects(run({ mcp: [game] }), /opengame/);
+    assert.ok(!sent.some(m => m.method === 'turn/start'));
+  });
+}

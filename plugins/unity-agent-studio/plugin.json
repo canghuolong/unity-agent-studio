@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "unity-agent-studio",
+  "version": "1.4.1",
+  "description": "管理项目文件知识库，直接引用 Markdown 文档或章节，配置 Unity 团队与任务。",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "Unity Agent 工作台",
+        "shortDescription": "在本机管理 Unity 团队和 Codex 任务",
+        "developerName": "Unity Agent Studio",
+        "category": "Developer Tools",
+        "brandColor": "#5945C8",
+        "logo": "./assets/logo.svg",
+        "composerIcon": "./assets/logo.svg",
+        "defaultPrompt": [
+          "打开 Unity Agent 工作台",
+          "查看 Unity Agent 团队状态"
+        ]
+      }
+    }
+  }
+}
