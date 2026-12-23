@@ -122,7 +122,11 @@ function report(t,r) {
   if(skipped)lines.push('- 未跟踪的文件 '+skipped+' 个')
   if(r.revision!==undefined)lines.push('- 项目资料 v'+r.revision+' · 开发规范 '+r.rulesHash)
   for(const k of r.knowledge)lines.push('- '+k.title+' · '+k.id+' · '+k.hash,...k.sources.map(s=>'  - '+s))
-  for(const f of r.files)lines.push('- '+(f.summary?'NUnit 通过 '+f.summary.passed+'/'+f.summary.total+'，失败 '+f.summary.failed:'截图')+' · '+f.mime+' · '+f.sha256)
+  for(const f of r.files){
+    lines.push('- '+(f.summary?'NUnit 通过 '+f.summary.passed+'/'+f.summary.total+'，失败 '+f.summary.failed:'截图')+' · '+f.mime+' · '+f.sha256)
+    if(f.editor)lines.push('  - Unity '+f.editor.version+' · '+f.editor.mode+' · '+new Date(f.editor.at).toISOString()+
+      (f.editor.frame?' · 运行帧 '+f.editor.frame:' · 运行编号 '+f.editor.runId))
+  }
   lines.push('','## 验收记录','')
   if(!r.history.length)lines.push('暂无人工结论。')
   for(const h of r.history) {
@@ -184,7 +188,7 @@ export function createAcceptance(db,documents){
     }
     return {dispatchIssues:issues,deliveries}
   }
-  function dispatch(action,t,p,save){
+  function dispatch(action,t,p,save,editorProof){
     if(t.status!=='done')throw Error('只能验收已完成的任务')
     if(action==='acceptance.previews'){
       if(Object.keys(p).some(k=>k!=='path'&&k!=='id'))throw Error('预览参数无效')
@@ -224,6 +228,7 @@ export function createAcceptance(db,documents){
       }else if(action==='acceptance.attach'){
         if(record.files.length>=5)throw Error('每项任务最多添加 5 份证据')
         const {meta,bytes}=parseAttachment(p)
+        if(editorProof)meta.editor=editorProof
         if(p.share===true&&(t.dispatched||t.dispatch?.approvedAt))meta.shared=true
         if(record.files.some(f=>f.sha256===meta.sha256))throw Error('证据已添加')
         attach.run(meta.id,t.id,bytes)

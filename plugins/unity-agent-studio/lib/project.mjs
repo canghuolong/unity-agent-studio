@@ -23,7 +23,9 @@ function runUnity(args, signal) {
   delete env.UNITY_PROJECT_PATH;
   return new Promise((resolve, reject) => {
     childProcess.execFile(cli, ['--non-interactive', '--no-banner', '--json', ...args], {
-      cwd: path.dirname(cli), env, signal, shell: false, windowsHide: true, timeout: 9000,
+      // With several open Editors the CLI may spend 10+ seconds discovering
+      // instances even with an exact --project-path. Commands keep their short limit.
+      cwd: path.dirname(cli), env, signal, shell: false, windowsHide: true, timeout: args[0]==='status'?25000:9000,
       maxBuffer: 512 * 1024, encoding: 'utf8'
     }, (err, out) => {
       if (signal?.aborted) return reject(signal.reason);
@@ -56,6 +58,15 @@ function editorPath(value) {
   return root;
 }
 const samePath = (a, b) => path.relative(a, b) === '';
+// A verification is pinned to both the physical project and the Editor PID.
+export async function identifyEditor(projectPath,signal) {
+  const root=editorPath(projectPath)
+  if(!root)throw Error('请先连接本机 Unity 项目')
+  const hits=(await instances(root,signal)).filter(i=>samePath(root,i.projectPath))
+  if(hits.length!==1||hits[0].state!=='ready'||!Number.isSafeInteger(hits[0].pid)||hits[0].pid<=0)
+    throw Error('没有唯一匹配且已就绪的主编辑器，请检查 Unity CLI 与 Pipeline 连接')
+  return {pid:hits[0].pid,version:hits[0].editorVersion||hits[0].version}
+}
 export async function discoverUnity() {
   try {
     const all = await instances('');

@@ -138,6 +138,8 @@ test('CLI targets a single ready project using an absolute binary and explicit p
   assert.deepEqual(snapshot, { state: 'ready', version: editor.editorVersion, errors: 0, warnings: 2 });
   const flags = ['--non-interactive', '--no-banner', '--json'];
   assert.deepEqual(calls[0].args, [...flags, 'status']);
+  assert.ok(calls[2].options.timeout>=20000 && calls[2].options.timeout<=30000)
+  assert.ok(calls[3].options.timeout<10000)
   assert.deepEqual(calls[2].args, [...flags, 'status', '--project-path', root]);
   assert.deepEqual(calls[3].args, [...flags, 'command', 'console', 'status', '--project-path', root, '--timeout', '5', '--result-only']);
   for (const {exe, args, options} of calls) {

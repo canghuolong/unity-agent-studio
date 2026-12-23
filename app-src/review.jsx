@@ -4,6 +4,7 @@ import {rpc} from './bridge'
 import {download,fileBlob} from './sound'
 import {ReviewMedia} from './review-media'
 import {Editions} from './rework'
+import {EditorVerification,EditorEvidence} from './editor-verification'
 
 export const verdictNames={pending:'待验收',accepted:'验收通过',insufficient:'证据不足',changes:'需修改',stale:'需复验'}
 const decisions={pass:'通过',fail:'未通过',insufficient:'证据不足'}
@@ -200,6 +201,8 @@ export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,dra
     {visible&&data&&task.dispatch?.phase==='complete'&&<Editions task={task} data={data} go={go} Sheet={Sheet} draft={draft}/>}
     {visible&&<ReviewMedia task={task} key={mediaRevision}/>}
     <Facts task={task} Sheet={Sheet} record={record}/>
+    {data&&task.path&&<EditorVerification key={task.id} task={task} record={record} share={share} unity={data.unity}
+      disabled={busy||conflict||record.files.length>=5} refresh={()=>run('get')}/>}
     <div className="between wf-files-title">
       <strong>验收附件 · {record.files.length} / 5</strong>
       <div className="wf-actions">
@@ -217,6 +220,7 @@ export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,dra
         <strong className={file.summary.passedAll?'good':'bad'}>NUnit 通过 {file.summary.passed} / {file.summary.total} · 失败 {file.summary.failed}</strong>}
       <small>{Math.ceil(file.bytes/1024)} KiB · {file.sha256.slice(0,10)}{file.shared&&' · 已允许共享'}</small>
       {file.supplied?<small>已随任务发送</small>:<button className="icon" title="移除附件" disabled={busy||conflict} onClick={()=>run('detach',{fileId:file.id})}><X/></button>}
+      <EditorEvidence task={task} file={file}/>
     </div>)}
     {failedTests&&<p className="warning">存在未全部通过的测试，暂不能验收通过。</p>}
     <h3 className="wf-subtitle">逐项核对 <small>每项都要说明证据或缺失原因</small></h3>

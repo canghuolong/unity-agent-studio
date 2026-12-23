@@ -1,0 +1,16 @@
+.ev-panel{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:13px 15px;margin:12px 0;min-width:0}
+.ev-panel summary,.ev-controls{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.ev-panel summary{cursor:pointer;list-style:none}
+.ev-panel summary svg{color:var(--purple)}
+.ev-panel summary>small{margin-left:auto}
+.ev-panel summary:after{content:'＋';color:var(--purple);font-size:16px}
+.ev-panel[open] summary:after{content:'−'}
+.ev-controls{margin:16px 0 10px}
+.ev-controls select.wf-select{width:auto;flex:1;min-width:min(100%,155px)}
+.ev-controls .ev-filter{min-width:0;flex:2 1 195px;border:1px solid var(--line);background:var(--bg);border-radius:9px;padding:8px 10px}
+.ev-controls button{min-height:38px}
+.ev-proof{display:flex;align-items:center;flex-wrap:wrap;gap:3px 14px;flex-basis:100%;min-width:0;overflow-wrap:anywhere}
+.ev-proof .link{padding:3px;font-size:12px}
+.ev-spin{animation:ev-turn 1s linear infinite}
+@keyframes ev-turn{to{transform:rotate(360deg)}}
+@media(max-width:520px){.ev-controls>*{width:100%;flex-basis:100%}.ev-panel summary>small{width:100%;order:5}}

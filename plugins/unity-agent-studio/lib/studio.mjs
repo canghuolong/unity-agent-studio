@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { schedulingIssue, promptTargets, addTargets, diffPaths, targetLimit } from './parallel.mjs'
 import { runBatch } from './batch.mjs'
 import { createVersions, memberOf } from './rework.mjs'
+import { editorJobs } from './editor-jobs.mjs'
 import { createHandoff, reviewInputs } from './handoff.mjs'
 import { randomUUID } from 'node:crypto'
 import { connectConversation, conversationHistory, historyPrompt } from './conversation.mjs'
@@ -62,6 +63,9 @@ export function createStudio(dataDir, services={}) {
   const inbox=createInbox(db,documents)
   const acceptance=createAcceptance(db,documents)
   const editions=createVersions(db,detail)
+  const editor=editorJobs({verify:services.verifyEditor,checkPath,
+    get:p=>acceptance.dispatch('acceptance.get',detail(p.id),{},save),
+    attach:(p,file,proof)=>acceptance.dispatch('acceptance.attach',detail(p.id),{...file,version:p.version,share:p.share},save,proof)})
   let path=db.prepare("SELECT value FROM prefs WHERE key='project'").get()?.value||''
   db.exec(`CREATE TABLE IF NOT EXISTS workspace_projects(
       path TEXT PRIMARY KEY, version TEXT NOT NULL, opened INTEGER NOT NULL);
@@ -78,6 +82,7 @@ export function createStudio(dataDir, services={}) {
   let profiles=path?createProfiles(db,roles,path):templates
   if(path)db.prepare("INSERT OR IGNORE INTO workspace_projects VALUES(?,'',?)").run(path,Date.now())
   function activate(next){
+    editor.invalidate()
     const key=next?.path||''
     db.exec('BEGIN IMMEDIATE')
     try{
@@ -677,6 +682,7 @@ export function createStudio(dataDir, services={}) {
         return {id:root.id}
       }
       case 'history': return history(p)
+      case 'editor.verify':case 'editor.result':case 'editor.cancel':return editor.dispatch(action,p)
       case 'acceptance.get': case 'acceptance.review': case 'acceptance.report': case 'acceptance.source': case 'acceptance.previews':
       case 'acceptance.attach': case 'acceptance.file': case 'acceptance.detach':{
         checkPath(p)
@@ -865,5 +871,5 @@ export function createStudio(dataDir, services={}) {
       default:throw Error('不支持的操作')
     }
   }
-  return {dispatch,isBusy:()=>running.size>0||switching,close:()=>db.close()}
+  return {dispatch,isBusy:()=>running.size>0||switching||editor.busy(),close:()=>{editor.invalidate();db.close()}}
 }
