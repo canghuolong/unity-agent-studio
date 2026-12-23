@@ -18,7 +18,7 @@ window.addEventListener('beforeunload',e=>{
 })
 
 export async function openDraft({id,path},kind){
-  const key=JSON.stringify([path,id,kind]),params={id,path,kind}
+  const key=JSON.stringify([path,id,kind]),params={path,kind,...(id!==undefined&&{id})}
   const previous=pending.get(key)
   if(previous){
     try{await previous.flush()}catch{return previous}
@@ -35,7 +35,8 @@ export async function openDraft({id,path},kind){
     queued={...options,value}
     pending.set(key,editor)
     publish({value,saving:true,error:''})
-    timer=setTimeout(()=>flush().catch(()=>{}),300)
+    if(kind==='producer'&&!value)void flush().catch(()=>{})
+    else timer=setTimeout(()=>flush().catch(()=>{}),300)
   }
   async function drain(){
     while(queued){
@@ -45,7 +46,7 @@ export async function openDraft({id,path},kind){
         const {revision,basis}=state
         const saved=await call('save',{revision,basis,...edit})
         publish({...saved,saving:!!queued,error:''})
-        updated()
+        if(kind!=='producer')updated()
       }catch(e){
         queued??=edit
         publish({saving:false,error:e.message})
@@ -77,13 +78,16 @@ export async function openDraft({id,path},kind){
     }catch(e){publish({saving:false,error:e.message});throw e}finally{publish({clearing:false})}
   }
   async function reload(){
+    publish({clearing:true})
     clearTimeout(timer)
     if(writing)await writing.catch(()=>{})
-    const result=await call('get')
-    queued=null
-    pending.delete(key)
-    publish({...result,saving:false,error:''})
-    updated()
+    try{
+      const result=await call('get')
+      queued=null
+      pending.delete(key)
+      publish({...result,saving:false,error:''})
+      if(kind!=='producer')updated()
+    }finally{publish({clearing:false})}
   }
   const editor={read:()=>state,subscribe:listener=>{listeners.add(listener);return ()=>listeners.delete(listener)},
     write,flush,discard,reload}
@@ -96,7 +100,7 @@ export function useDraft(editor){
   return snapshot
 }
 
-export function DraftStatus({editor,state,discard,recheck,disabled,reload}){
+export function DraftStatus({editor,state,discard,recheck,disabled,reload,producer=false}){
   const [confirm,ask]=useState(''),[busy,lock]=useState(false)
   const [error,fail]=useState('')
   const {updated,saving,error:problem,stale}=state
@@ -110,7 +114,7 @@ export function DraftStatus({editor,state,discard,recheck,disabled,reload}){
   return <div className="draft-status">
     <small className={message||stale?'warning':''} role={message?'alert':'status'}>
       {message?<><CloudOff/>未保存 · {message}</>:saving?<><LoaderCircle className="spin"/>正在保存…</>:
-        stale?'交付或设置已变更，草稿需要重新核对。':<><Check/>已自动保存 · {stamp} · {recheck?'待审核，尚未派发':'尚未提交验收'}</>}
+        stale?'交付或设置已变更，草稿需要重新核对。':<><Check/>已自动保存 · {stamp} · {producer?'制作人草稿':recheck?'待审核，尚未派发':'尚未提交验收'}</>}
     </small>
     <div className="row">
       {confirm?<>{confirm==='reload'&&<small>将覆盖本页未保存的编辑</small>}
@@ -122,7 +126,7 @@ export function DraftStatus({editor,state,discard,recheck,disabled,reload}){
           <button className="link" disabled={busy||disabled} onClick={()=>ask('reload')}>读取已存草稿</button>
         </>}
         {stale&&recheck&&<button className="link" disabled={busy||disabled||saving} onClick={()=>run(recheck)}>重新核对草稿</button>}
-        <button className="link" disabled={busy||disabled} onClick={()=>recheck?ask('discard'):run(discard)}>{recheck?'放弃草稿':'撤销验收草稿'}</button>
+        <button className="link" disabled={busy||disabled} onClick={()=>recheck||producer?ask('discard'):run(discard)}>{recheck||producer?'放弃草稿':'撤销验收草稿'}</button>
       </>}
     </div>
   </div>

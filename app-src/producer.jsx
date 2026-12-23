@@ -6,19 +6,42 @@ import {rpc} from './bridge'
 import {matchSpecialties,specialties} from './specialties.mjs'
 import {modes,scenes,recommend} from './producer.mjs'
 import {TuningCard} from './tuning'
+import {openDraft,useDraft,DraftStatus} from './drafts'
 
 const icons={combat:Swords,skill:WandSparkles,motion:PanelsTopLeft,pickup:Gem,balance:Scale,tutorial:Signpost,
   experience:MessagesSquare,performance:Gauge,resources:Boxes,prototype:Gamepad2,regression:Bug,tuning:SlidersHorizontal}
 const placeholder='例如，优化近战攻击的打击感，重击需要更明显的反馈'
 
-export function ProducerEntry({value,update,open}){
-  return <section className="card pr-entry" aria-label="制作人快捷入口">
+const loading={subscribe:()=>()=>{},read:()=>loading}
+export function useProducerDraft(path){
+  const [loaded,setLoaded]=useState(null),[attempt,retry]=useState(0)
+  useEffect(()=>{
+    if(path==null)return
+    let active=true
+    openDraft({path},'producer').then(editor=>{
+      if(active)setLoaded({path,editor})
+    },e=>{if(active)setLoaded({path,error:e.message})})
+    return ()=>{active=false}
+  },[path,attempt])
+  const current=loaded?.path===path?loaded:null
+  const editor=current?.editor
+  const state=useDraft(editor||loading)
+  if(!editor)return {waiting:current?.error?
+    <p className="warning" role="alert">{current.error} <button className="link" onClick={()=>retry(n=>n+1)}>重新读取制作人草稿</button></p>:
+    <small>正在读取制作人草稿…</small>}
+  return {value:state.value||{},update:value=>editor.write(Object.keys(value).length?value:null),
+    status:disabled=><DraftStatus producer {...{editor,state,disabled}} discard={editor.discard}/>,
+    problem:state.error,clearing:state.clearing,flush:editor.flush}
+}
+
+export function ProducerEntry({value,update,open,status,problem,clearing}){
+  return <><section className="card pr-entry" aria-label="制作人快捷入口">
     <button className="pr-brand" onClick={open}><Sparkles/>智能制作人</button>
-    <textarea rows={1} value={value.goal||''} aria-label="描述游戏需求" placeholder={placeholder} maxLength={4600}
+    <textarea rows={1} value={value.goal||''} disabled={clearing} aria-label="描述游戏需求" placeholder={placeholder} maxLength={4600}
       onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();open()}}}
       onChange={e=>update({...value,goal:e.target.value})}/>
     <button className="primary" onClick={open}>预览方案<ArrowRight/></button>
-  </section>
+  </section>{problem&&status(clearing)}</>
 }
 
 function DirectionPicker({person,selected,pick}){
@@ -71,7 +94,7 @@ function Preview({plan,Icon,data}){
   </>
 }
 
-export function Producer({value,update,data,go,Icon,prepare}){
+export function Producer({value,update,data,go,Icon,prepare,status,clearing,flush,problem}){
   const {goal='',mode='auto',scene='',specialty='',tuning={}}=value
   const plan=recommend(value,!!data.path)
   const [busy,lock]=useState(false),[error,fail]=useState(''),[conflict,block]=useState(false)
@@ -80,14 +103,19 @@ export function Producer({value,update,data,go,Icon,prepare}){
   const change=patch=>{update({...value,...patch});fail('');block(false)}
   const card=scene==='tuning'
   async function apply(){
-    if(plan.error||busy)return
-    if(!plan.workflow){
-      if(!prepare(plan))block(true)
-      else update({})
-      return
-    }
+    if(plan.error||busy||problem)return
     lock(true);fail('')
     try{
+      // Recheck even a clean form. Another window may have changed or
+      // discarded it since our last acknowledged edit.
+      update(value)
+      try{await flush()}catch{return}
+      if(!active.current)return
+      if(!plan.workflow){
+        if(!prepare(plan))block(true)
+        else update({})
+        return
+      }
       const {id,revision}=plan.workflow
       const task=await rpc('workflow.apply',{path:data.path,id,revision,prompt:plan.prompt})
       if(active.current){update({});go('lead',task.id)}
@@ -100,12 +128,13 @@ export function Producer({value,update,data,go,Icon,prepare}){
       <button className="link" onClick={()=>go('home')}>返回工作台<ArrowUpRight/></button>
     </div>
     <div className="pr-layout">
-      <fieldset disabled={busy} className="card pr-form">
+      <fieldset disabled={busy||clearing} className="card pr-form">
         <div className="pr-block">
           <div className="between"><label htmlFor="pr-goal">制作目标{card&&<small> · 可选</small>}</label>
             <small>{goal.length} / 4600</small></div>
           <textarea id="pr-goal" aria-label="制作目标" value={goal} rows={3} maxLength={4600} placeholder={placeholder}
             onChange={e=>change({goal:e.target.value})}/>
+          {status(busy||clearing)}
           <div className="pr-modes" role="group" aria-label="工作模式">{modes.map(([key,label])=>
             <button key={key} aria-pressed={mode===key} onClick={()=>change({mode:key,specialty:''})}>{label}</button>)}</div>
           <small>{modes.find(([key])=>key===mode)[2]}</small>
@@ -113,11 +142,11 @@ export function Producer({value,update,data,go,Icon,prepare}){
         <div className="pr-block">
           <div className="between"><h3>游戏场景</h3>
             {scene?<button className="link" onClick={()=>change({scene:'',specialty:''})}>恢复自动匹配</button>:
-              <small>{plan.scene?'匹配到「'+plan.scene.label+'」':'可手动指定'}</small>}
+              <small>{plan.matches?.length>1?'匹配多个场景，可手动指定':plan.scene?'匹配到「'+plan.scene.label+'」':'可手动指定'}</small>}
           </div>
           <div className="pr-scenes">{scenes.map(({id,label})=>{
             const Symbol=icons[id]
-            return <button key={id} aria-pressed={scene===id} className={!scene&&plan.scene?.id===id?'pr-match':''}
+            return <button key={id} aria-pressed={scene===id} className={!scene&&plan.matches?.some(m=>m.id===id)?'pr-match':''}
               onClick={()=>change({scene:scene===id?'':id,specialty:''})}><Symbol/>{label}</button>
           })}</div>
         </div>
@@ -135,7 +164,7 @@ export function Producer({value,update,data,go,Icon,prepare}){
             {error&&<p role="alert" className="warning">{error}</p>}
             {conflict?<div role="alert"><p>该角色已有草稿。制作目标已保留，请先处理未发送的内容，或在「知识与验收」重置并应用本次设置。</p>
               <button className="link" onClick={()=>go('create',plan.route)}>查看原草稿<ArrowRight/></button></div>:
-              <button disabled={busy||!!plan.error} className="primary pr-apply" onClick={apply}>
+              <button disabled={busy||clearing||!!problem||!!plan.error} className="primary pr-apply" onClick={apply}>
                 {busy?'正在生成…':plan.workflow?'生成待审核清单':'填入新任务'}<ArrowRight/></button>}
           </>}
       </section>

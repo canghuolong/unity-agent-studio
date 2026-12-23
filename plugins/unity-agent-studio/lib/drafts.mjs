@@ -8,6 +8,19 @@ const text=(s,max)=>typeof s==='string'&&s.length<=max&&!/[\x00-\x08\x0b\x0c\x0e
 const changed='草稿已在其他窗口更新或移除，请重新加载。'
 const outdated='交付、项目资料或权限已变更，请重新核对草稿。'
 
+// Only editable producer fields. A recommendation, role configuration or
+// permission must always be derived again from the active project.
+function checkProducer(value){
+  const identifier=s=>s===undefined||typeof s==='string'&&/^[a-z0-9-]{0,48}$/.test(s)
+  const fields=['path','current','target','range','reason','rollback']
+  if(!only(value,['goal','mode','scene','specialty','tuning'])||
+    value.goal!==undefined&&!text(value.goal,4600)||
+    value.mode!==undefined&&!['auto','quick','standard','full'].includes(value.mode)||
+    !identifier(value.scene)||!identifier(value.specialty)||
+    value.tuning!==undefined&&(!only(value.tuning,fields)||Object.values(value.tuning).some(x=>!text(x,240))))
+    throw Error('制作人草稿的字段或长度无效')
+}
+
 function checkReview(value,record){
   if(!only(value,['version','items'])||value.version!==record.version)throw Error('验收记录已变更，请重新核对')
   if(!Array.isArray(value.items)||value.items.length!==record.length||
@@ -70,23 +83,25 @@ export function createDrafts(db,{detail,editions,acceptance,settings,changedDesk
     const args=[next,updated,basis,value?JSON.stringify(value):null]
     const result=revision===''?insert.run(...ids,...args):update.run(...args,...ids,revision)
     if(!result.changes)throw Error(changed)
-    changedDesk(t)
+    if(kind!=='producer')changedDesk(t)
     return {revision:next,updated,stale:false,basis}
   }
   function dispatch(action,p){
     const {kind,id,revision,value}=p
-    const keys=['path','id','kind']
+    const producer=kind==='producer'
+    const keys=producer?['path','kind']:['path','id','kind']
     if(action!=='draft.get')keys.push('revision')
     if(action==='draft.save')keys.push('basis','value','recheck')
-    if(!['review','rework'].includes(kind)||!only(p,keys))throw Error('草稿请求无效')
-    const t=detail(id),current=lookup(t,kind)
-    const {record,basis,agents}=context(t,kind)
+    if(!['review','rework','producer'].includes(kind)||!only(p,keys))throw Error('草稿请求无效')
+    const t=producer?{path:p.path,id:''}:detail(id),current=lookup(t,kind)
+    const {record,basis,agents}=producer?{basis:'1'}:context(t,kind)
     const stale=!!current.body&&basis!==current.basis
     if(action==='draft.get')return {basis,stale,revision:current.revision,updated:current.updated,value:current.body?JSON.parse(current.body):null}
     if(revision!==current.revision)throw Error(changed)
     if(action==='draft.discard')return store(t,kind,revision,null,basis)
     if(p.basis!==basis||stale&&p.recheck!==true)throw Error(outdated)
-    if(kind==='review')checkReview(value,record)
+    if(producer){if(value!==null)checkProducer(value)}
+    else if(kind==='review')checkReview(value,record)
     else checkRework(value,t,editions,agents)
     return store(t,kind,revision,value,basis)
   }

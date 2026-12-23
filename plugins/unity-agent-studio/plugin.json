@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "unity-agent-studio",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "用智能制作人规划 Unity 任务，选择游戏专业方向、工作流模板或参数调整卡，审核派发、核对交付、验证编辑器结果并定向返工。",
   "extensions": {
     "com.openai": {

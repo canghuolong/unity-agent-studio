@@ -19,15 +19,34 @@ export const scenes=[
   ['experience','体验评审','design-review',/体验评审|心流|可玩性|玩法评审|综合评审|玩家体验/],
   ['performance','性能优化','performance',/卡顿|性能优化|掉帧|内存泄漏|性能瓶颈|帧率/],
   ['resources','资源检查','asset-review',/丢失引用|引用丢失|资源检查|资源审查|重复资源|资源引用|missing script/i],
-  ['prototype','玩法原型','systems',/可玩|原型|核心循环|玩法设计/],
-  ['regression','缺陷回归','gameplay',/缺陷|修复|报错|闪退|崩溃|回归|空引用|\bbug\b/i],
+  ['prototype','玩法原型','systems',/可玩(?!性)|原型|核心循环|玩法设计/],
+  ['regression','缺陷回归','gameplay',/缺陷|修复|报错|闪退|崩溃|回归|空引用|无响应|(?:无法|不能)(?:触发|释放|施放|施法|拾取|点击|响应|加载)|\bbug\b/i],
   ['tuning','参数调整','gameplay',/调参|参数调整|调整参数|参数微调/]
 ].map(([id,label,direction,pattern])=>({id,label,direction,pattern}))
 
-function detect(goal){
-  // A defect in an existing skill should not suggest producing a new one.
-  const bug=scenes.find(s=>s.id==='regression')
-  return bug.pattern.test(goal)?bug:scenes.find(s=>s.pattern.test(goal))
+// Within a single request, symptoms describe the work. The feature name may
+// only identify where it happens (e.g. "施法时掉帧"). Keep the UI order intact.
+const diagnostics=['regression','performance','resources'].map(id=>scenes.find(s=>s.id===id))
+const excluded=/^(?:请|先|暂时|这次|本次|暂)*(?:不(?:要|需要|做|改|制作|是|修复|考虑|用|动|联调)|无需|别)/
+function analyzeGoal(text){
+  // Exclude a whole instruction before splitting its list of objects.
+  // “并且别调整技能和 UI 动效” excludes both items.
+  const clauses=text.normalize('NFKC').split(/[,。;!?\n]|而是|同时|还要|并且?/)
+    .map(c=>c.trim()).filter(c=>c&&!excluded.test(c))
+  const matches=new Set()
+  for(const clause of clauses){
+    for(const part of clause.split(/和|与|以及|、/)){
+      const scene=diagnostics.find(s=>s.pattern.test(part))||scenes.find(s=>s.pattern.test(part))
+      if(scene)matches.add(scene)
+    }
+  }
+  const intent=clauses.join('，')
+  // "点击技能按钮，游戏崩溃" describes one repro, even across clauses.
+  const symptom=diagnostics.find(s=>matches.has(s))
+  if(symptom&&!/制作|开发|设计|新增|增加|实现|优化|调整|改为|改成/.test(intent)){
+    return {intent,matches:diagnostics.filter(s=>matches.has(s))}
+  }
+  return {intent,matches:[...matches]}
 }
 const byId=id=>specialties.find(s=>s.id===id)
 
@@ -37,29 +56,31 @@ export function recommend({goal='',mode='auto',scene,specialty,tuning},attached)
   const request=[text,card?.text].filter(Boolean).join(' ')
   const error=card?.error||(!request?'请描述想制作或改进的内容。':request.length>5000?'目标和参数合计不能超过 5000 字。':'')
   const selected=scenes.find(s=>s.id===scene)
-  // Preserve the original request for the task. Ignore trailing exclusions
-  // only while choosing an initial suggestion.
-  const intent=text.split(/[，,。；;\n]\s*(?:不要|不做|不改|不制作|无需|不用|别)/,1)[0]
-  const match=selected||detect(intent)
-  const example=gameWorkflows.find(w=>w.id===match?.id)
+  const {intent,matches}=analyzeGoal(text)
+  const combined=!selected&&matches.length>1
+  const match=selected||matches[0]
+  const example=combined?null:gameWorkflows.find(w=>w.id===match?.id)
   const direction=intent&&matchSpecialties(intent)[0]
-  const adjustment=/只调|只改|微调|改为|改成|改到|调到|调整到|调至|调整为/.test(intent)
+  const numeric=/(?:改|调|调整|设置|设|缩短|延长|降低|提高|增加|减少)(?:成|为|到|至)\s*[+-]?\d/.test(intent)
+    ||/(?:只调|只改|微调)[^，]*(?:数值|参数|[到至为]\s*[+-]?\d)/.test(intent)
+  const adjustment=numeric||/只调|只改|微调|改为|改成|改到|调到|调整到|调至|调整为/.test(intent)
   const focused=/仅(需|做|分析|检查)|只(要|做|分析|检查|评审|看|给|制作|需要)|先出方案/.test(intent)
-  const soundOnly=/(音效|提示音|wav)[。！!？?]?$/i.test(intent)&&!/联调|特效|动效|音画|和|与/.test(intent)
+  const joint=/联调|跨角色|多角色|音画/.test(intent)||/特效|动效/.test(intent)&&/音效|提示音/.test(intent)
+  const soundOnly=match?.id!=='regression'&&/(音效|提示音|wav)(?:$|，时长)/i.test(intent)&&!/特效|动效|和|与/.test(intent)
   const endToEnd=/端到端|完整(实现|开发|制作|交付|流程)|从零到|到验收|全流程/.test(intent)
-  const auto=endToEnd?'full':adjustment||focused||soundOnly||match?.id==='tuning'?'quick':
-    example?'standard':direction&&!/系统|整套|跨角色|联调|多角色/.test(text)?'quick':'standard'
+  const auto=endToEnd?'full':combined||joint?'standard':
+    adjustment||focused||soundOnly||match?.id==='tuning'?'quick':
+    example?'standard':direction&&!/系统|整套/.test(intent)?'quick':'standard'
   const active=mode==='auto'?auto:mode
-  const base={active,scene:match,error}
+  const base={active,scene:match,matches,error}
   if(active==='quick'){
-    const numeric=adjustment&&/\d|数值|参数/.test(intent)
     const specific=soundOnly?matchSpecialties(intent,'audio')[0]:numeric?byId('gameplay'):direction
     const person=byId(specialty)||byId(selected?.direction)||specific||byId(match?.direction)||byId('technical')
     const brief=card?'先定位实际读取位置，给出单项改动与回退步骤。':person.brief
     const prompt=[request,'本次专业方向 · '+person.name,brief,'仅处理本次目标，列出验证依据和未实测项。'].join('\n')
     return {...base,route:person.role,person,brief,prompt,calls:1,criteria:card?.criteria||person.criteria,
-      reason:specialty?'按指定方向处理，保留当前角色配置。':card||numeric?'先核对一项改动和回退方法。':
-        match||direction?'聚焦当前问题，由一个角色核对结果。':'没有明确匹配，建议先核对技术约束，也可指定其他方向。'}
+      reason:specialty?'按指定方向处理，保留当前角色配置。':card||numeric?'单项调参，先核对目标值和回退方法。':
+        match||direction?'由「'+person.name+'」处理本次需求，核对交付和验证依据。':'没有明确匹配，建议先核对技术约束，也可指定其他方向。'}
   }
   const fits=request.length<=300&&!/[\x00-\x1f\x7f\u2028\u2029]/.test(request)
   if(active==='standard'&&example&&attached&&fits){
@@ -68,6 +89,7 @@ export function recommend({goal='',mode='auto',scene,specialty,tuning},attached)
   }
   const full=active==='full'
   const reason=full?'由主控按目标拆解，覆盖交付、整合和验证。':
+    combined?'涉及「'+matches.map(s=>s.label).join('」「')+'」，建议主控拆解。也可以手动指定一个场景。':
     !example?'未匹配固定流程，由主控按需选择成员。':
     !attached?'独立空间不能套用项目模板，建议主控先拆解。':
     '模板只接收 300 字内的单行目标，改用主控拆解以保留原文。'

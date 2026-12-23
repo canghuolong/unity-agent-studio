@@ -7,7 +7,7 @@ export function TuningCard({value={},onChange}){
       const required=key==='path'||key==='target'
       return <label key={key}>
         <span>{label}{required&&<small>必填</small>}</span>
-        <input aria-label={label} required={required} placeholder={'例如 '+example} value={value[key]??''}
+        <input aria-label={label} maxLength={240} required={required} placeholder={'例如 '+example} value={value[key]??''}
           onChange={e=>onChange({...value,[key]:e.target.value})}/>
       </label>
     })}

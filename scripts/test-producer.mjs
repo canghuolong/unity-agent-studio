@@ -73,6 +73,20 @@ test('quick specialist prefill carries criteria and limits a full-access role to
   })
 })
 
+test('multiple goals highlight the relevant scenes and allow an explicit workflow choice',async t=>{
+  const w=workspace(t)
+  await w.open(w.a)
+  await browserStudio(t,w,async({page,button})=>{
+    await button('智能制作人').click()
+    await target(page).fill('优化打击感，不做 UI 动效，同时设计新手引导')
+    assert.deepEqual(await page.locator('.pr-scenes .pr-match').allTextContents(),['打击感','新手引导'])
+    await page.locator('.pr-preview h2').getByText('主控拆解').waitFor()
+    await button('新手引导').click()
+    await button('生成待审核清单').waitFor()
+    assert.equal(w.calls.length,0)
+  })
+})
+
 test('complete mode opens an editable lead draft without planning or starting a task',async t=>{
   const w=workspace(t)
   await w.open(w.a)
@@ -96,6 +110,68 @@ async function fillTuning(page,button){
     参数路径:'Hero.jumpHeight',当前值:'4',目标值:'5',允许范围:'2~6',调整理由:'够到第二层平台',回退值:'4'
   }))await page.getByLabel(name,{exact:true}).fill(value)
 }
+
+test('producer keeps the latest goal and tuning after reload, and clears explicitly or after transfer',async t=>{
+  const w=workspace(t)
+  await w.open(w.a)
+  await browserStudio(t,w,async({page,button})=>{
+    await fillTuning(page,button)
+    await target(page).fill('确认跳跃手感')
+    await page.reload()
+    assert.equal(await page.getByLabel('描述游戏需求').inputValue(),'确认跳跃手感')
+    await button('智能制作人').click()
+    assert.equal(await page.getByLabel('参数路径',{exact:true}).inputValue(),'Hero.jumpHeight')
+    await button('放弃草稿').click()
+    await button('确认放弃').click()
+    await page.getByLabel('参数路径',{exact:true}).waitFor({state:'hidden'})
+    assert.equal(await target(page).inputValue(),'')
+    await button('快速').click()
+    await target(page).fill('只分析战斗手感')
+    await button('填入新任务').click()
+    await composer(page).waitFor()
+    await page.reload()
+    assert.equal(await page.getByLabel('描述游戏需求').inputValue(),'')
+    assert.equal(w.calls.length,0)
+  })
+})
+
+test('unchanged producer cannot create a review from a saved goal replaced by another window',async t=>{
+  const w=workspace(t),params={path:w.a,kind:'producer'}
+  await w.open(w.a)
+  await browserStudio(t,w,async({page,button})=>{
+    await button('智能制作人').click()
+    await target(page).fill('优化近战打击感')
+    await page.getByText(/已自动保存/).waitFor()
+    const {revision,basis}=await w.send('draft.get',params)
+    const value={goal:'设计新手引导'}
+    await w.send('draft.save',{...params,revision,basis,value})
+    await button('生成待审核清单').click()
+    await page.getByText(/其他窗口/).or(button('一键派发')).first().waitFor()
+    assert.equal((await w.send('state')).pendingPlans.length,0)
+    assert.deepEqual((await w.send('draft.get',params)).value,value)
+    assert.equal(await target(page).inputValue(),'优化近战打击感')
+    assert.equal(w.calls.length,0)
+  })
+})
+
+test('a stale producer window preserves its local input and offers a reviewed reload',async t=>{
+  const w=workspace(t),params={path:w.a,kind:'producer'}
+  await w.open(w.a)
+  await browserStudio(t,w,async({page,button})=>{
+    await button('智能制作人').click()
+    const {revision,basis}=await w.send('draft.get',params)
+    await w.send('draft.save',{...params,revision,basis,value:{goal:'另一个窗口'}})
+    await target(page).fill('打击感')
+    await page.getByText(/其他窗口/).waitFor()
+    assert.equal(await target(page).inputValue(),'打击感')
+    assert.ok(await button('生成待审核清单').isDisabled())
+    await button('读取已存草稿').click()
+    await button('确认读取').click()
+    await button('确认读取').waitFor({state:'hidden'})
+    assert.equal(await target(page).inputValue(),'另一个窗口')
+    assert.equal(w.calls.length,0)
+  })
+})
 
 test('tuning card transfers the requested change and three checks to a code draft',async t=>{
   const w=workspace(t)

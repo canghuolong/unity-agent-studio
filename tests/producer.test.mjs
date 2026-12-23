@@ -62,3 +62,75 @@ test('a plan keeps long and multiline requests intact, handles independent space
   assert.equal(recommend({...card,mode:'standard'},true).workflow.id,'tuning')
   assert.equal(recommend({...card,mode:'full'},true).route,'plan')
 })
+
+test('an existing feature is context for a fault or bottleneck, not an instruction to rebuild it',()=>{
+  for(const [goal,id] of [
+    ['新技能释放时掉帧','performance'],['技能弹窗有丢失引用','resources'],
+    ['拾取后技能无法施放','regression'],['点击技能按钮，游戏崩溃','regression'],
+    ['修复技能报错','regression'],['修复丢失的拾取音效','regression'],
+    ['优化近战技能的打击感','combat'],['评审游戏可玩性','experience'],
+    ['制作一个群攻技能','skill']
+  ]){
+    const suggestion=recommend({goal},true)
+    assert.equal(suggestion.workflow?.id,id,goal)
+    assert.equal(suggestion.prompt,goal)
+  }
+})
+
+test('exclude only negative clauses from matching and keep all constraints in the prepared request',()=>{
+  for(const goal of ['不要修复技能，只制作水晶拾取音效','不是做技能，而是只制作拾取音效','只制作拾取音效，暂时不做打击感']){
+    const suggestion=recommend({goal},true)
+    assert.equal(suggestion.route,'audio',goal)
+    assert.equal(suggestion.scene?.id,'pickup',goal)
+    assert.ok(suggestion.prompt.includes(goal))
+  }
+  assert.equal(recommend({goal:'不要制作新技能'},true).workflow,undefined)
+})
+
+test('a negative clause after a conjunction changes neither the intended template nor the team size',()=>{
+  for(const [goal,scene,route] of [
+    ['优化打击感并且不要做 UI 动效','combat','workflow'],
+    ['制作拾取音效并不要动特效','pickup','audio'],
+    ['制作拾取音效并且不用联调','pickup','audio'],
+    ['优化打击感并且别调整技能和 UI 动效','combat','workflow']
+  ]){
+    const plan=recommend({goal},true)
+    assert.deepEqual(plan.matches.map(x=>x.id),[scene],goal)
+    assert.equal(plan.route,route,goal)
+    assert.ok(plan.prompt.includes(goal))
+  }
+})
+
+test('independent goals are visible in a combined plan and users can still choose one template or specialty',()=>{
+  const goal='优化打击感，不做 UI 动效，同时设计新手引导'
+  for(const mode of ['auto','standard']){
+    const plan=recommend({goal,mode},true)
+    assert.equal(plan.route,'plan')
+    assert.deepEqual(plan.matches.map(x=>x.id),['combat','tutorial'])
+    assert.match(plan.reason,/打击感/)
+    assert.match(plan.reason,/新手引导/)
+    assert.ok(plan.prompt.includes(goal))
+  }
+  assert.equal(recommend({goal,scene:'tutorial'},true).workflow.id,'tutorial')
+  assert.equal(recommend({goal,mode:'quick',specialty:'ui'},true).person.id,'ui')
+  assert.equal(recommend({goal:'制作新手引导和拾取反馈'},true).route,'plan')
+  assert.equal(recommend({goal:'制作 UI 动效并优化战斗打击感'},true).route,'plan')
+})
+
+test('route a numerical change to code without treating every number as a parameter or dismissing collaboration',()=>{
+  assert.equal(recommend({goal:'把技能冷却从 6 秒缩短到 4 秒'},true).route,'code')
+  assert.equal(recommend({goal:'只调整命中停顿到 80 ms，不联调'},true).route,'code')
+  assert.equal(recommend({goal:'只改伤害参数'},true).route,'code')
+  assert.equal(recommend({goal:'只改第 2 个按钮颜色'},true).person.id,'ui')
+  const goal='把命中停顿改为 80 ms，联调特效和音效'
+  assert.equal(recommend({goal},true).workflow?.id,'combat')
+  assert.equal(recommend({goal,mode:'quick'},true).route,'code')
+  assert.equal(recommend({goal:'命中停顿改为 80 ms，不用联调'},true).route,'code')
+  assert.equal(recommend({goal:'命中停顿改为 80 ms，同步更新特效和音效'},true).workflow?.id,'combat')
+})
+
+test('keep a single sound request with duration or exclusions on the audio role',()=>{
+  for(const goal of ['制作拾取音效，时长 0.2 秒','只给技能做音效，不动特效']){
+    assert.equal(recommend({goal},true).route,'audio',goal)
+  }
+})
