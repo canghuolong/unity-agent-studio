@@ -655,7 +655,7 @@ export function createStudio(dataDir, services={}) {
         return {id:root.id}
       }
       case 'history': return history(p)
-      case 'acceptance.get': case 'acceptance.review': case 'acceptance.report': case 'acceptance.source':
+      case 'acceptance.get': case 'acceptance.review': case 'acceptance.report': case 'acceptance.source': case 'acceptance.previews':
       case 'acceptance.attach': case 'acceptance.file': case 'acceptance.detach':{
         checkPath(p)
         return acceptance.dispatch(action,detail(p.id),p,save)

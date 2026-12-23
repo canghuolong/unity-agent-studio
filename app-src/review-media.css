@@ -1,0 +1,44 @@
+.rv-media{container-type:inline-size;min-width:0;margin:18px 0 16px}
+.rv-heading{flex-wrap:wrap;min-height:33px;margin-bottom:12px}
+.rv-heading h3{display:flex;align-items:center;gap:3px}
+.rv-heading h3 svg{color:var(--purple)}
+.rv-heading .row{flex-wrap:wrap}
+.rv-heading .option,.rv-take .option{padding:6px 11px;font-size:13px;font-weight:550}
+.rv-media .option.on:hover{background:var(--btn);color:white}
+.rv-layout,.rv-sounds{display:grid;gap:14px;align-items:start;min-width:0;grid-template-columns:minmax(0,1fr)}
+.rv-layout.paired{grid-template-columns:minmax(0,1.22fr) minmax(0,1fr);gap:18px}
+.rv-visual{min-width:0;container-type:inline-size}
+.rv-caption{display:flex;align-items:center;gap:10px;margin:0 0 9px;height:30px}
+.rv-caption small{flex:none}
+.rv-caption strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rv-caption .wf-select{flex:1;min-width:0;width:auto;padding-block:4px}
+.rv-visual iframe,.rv-start{display:block;width:100%;border:0;border-radius:13px;background:#090d20;height:clamp(355px,calc(70cqw + 199px),660px);color-scheme:normal}
+.rv-start{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:18px;text-align:center;padding:15px;min-height:200px;height:clamp(238px,72cqw,348px);background:radial-gradient(ellipse at center,#383364 0%,transparent 69%),linear-gradient(155deg,#111b39,#17132e);color:#ddd9fc}
+.rv-start button{font-size:15px;font-weight:600;border-radius:100px;gap:10px;background:#f2f0ff;color:#312566;padding:13px 23px;box-shadow:0 8px 30px #08042352}
+.rv-start button:hover{background:#fff;box-shadow:0 0 32px #b5abff45}
+.rv-start button:focus-visible{outline-color:white;outline-offset:5px}
+.rv-start span{font-size:12px}
+.rv-hint{display:block;margin-top:11px}
+.rv-sounds{align-content:start;gap:11px}
+.rv-sounds .sfx-track{min-width:0;margin:0;padding:12px 15px}
+.rv-sounds .sfx-wave{height:44px;gap:1px}
+.rv-sounds .sfx-player{gap:10px;margin-top:5px}
+.rv-sounds .sfx-player strong{white-space:nowrap}
+.rv-sounds .sfx-file{gap:4px 10px;margin-top:9px;padding-top:9px}
+.rv-sounds .sfx-file span{min-width:0;overflow-wrap:anywhere}
+.rv-take{min-height:28px}
+.rv-take strong{font-size:14px}
+.rv-take .option.on{padding:5px 10px;color:white;background:var(--btn)}
+.rv-take .option.on:hover{background:#5241b6}
+@container (width < 670px){
+  .rv-layout.paired{grid-template-columns:minmax(0,1fr);gap:12px}
+  .rv-layout.paired .rv-sounds{grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
+  .rv-sounds>small{grid-column:1/-1}
+  .rv-sounds .sfx-track{padding:10px 12px}
+}
+@container (width < 370px){
+  .rv-heading .row{width:100%;justify-content:flex-end}
+  .rv-heading:has(.row) h3{font-size:14px}
+  .rv-heading .option{padding:5px 8px}
+  .rv-visual iframe{height:calc(70cqw + 208px)}
+}

@@ -1,7 +1,8 @@
-import React,{useEffect,useState} from 'react'
+import React,{useEffect,useLayoutEffect,useState} from 'react'
 import {Camera,ClipboardCheck,Download,FileCheck2,RefreshCw,X,TriangleAlert,Check} from 'lucide-react'
 import {rpc} from './bridge'
 import {download,fileBlob} from './sound'
+import {ReviewMedia} from './review-media'
 
 export const verdictNames={pending:'待验收',accepted:'验收通过',insufficient:'证据不足',changes:'需修改',stale:'需复验'}
 const decisions={pass:'通过',fail:'未通过',insufficient:'证据不足'}
@@ -113,9 +114,10 @@ function Facts({record,task,Sheet}){
     </details>}
   </div>
 }
-export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit}){
+export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,draft,edit}){
   const [record,put]=useState(null),[busy,lock]=useState(false),[share,allowShare]=useState(false)
   const [error,fail]=useState(''),[notice,report]=useState('')
+  const [mediaRevision,refreshMedia]=useState(0)
   const call=(name,payload={})=>rpc('acceptance.'+name,{id:task.id,path:task.path,version:record?.version,...payload})
   const conflict=!!draft&&!!record&&draft.version!==record.version
   const items=draft?.items||record?.items||[]
@@ -134,6 +136,11 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
     }).catch(e=>{if(active)fail(e.message)})
     return ()=>{active=false}
   },[task.id,visible])
+  // The long dispatch summary can leave the tab below the fold. Wait for
+  // the form to have a height, without jumping on edits or poll refreshes.
+  useLayoutEffect(()=>{
+    if(visible&&(record||error))output.current?.scrollIntoView({block:'start'})
+  },[visible,!!(record||error)])
   useEffect(()=>{if(record)observe(record.verdict)},[record?.verdict])
   async function run(action,payload={}){
     if(busy)return
@@ -150,7 +157,10 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
         edit(null)
         report('已记录 · '+verdictNames[updated.verdict])
       }else if(draft)edit({...draft,version:updated.version})
-      if(action==='get'&&draft)report('已核对最新记录，保留本页草稿，请复查后提交。')
+      if(action==='get'){
+        refreshMedia(n=>n+1)
+        if(draft)report('已核对最新记录，保留本页草稿，请复查后提交。')
+      }
       if(updated.verdict!=='stale')changed(updated.verdict)
     }catch(e){fail(e.message)}finally{lock(false)}
   }
@@ -186,6 +196,7 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
     </div>
     {!!record.dispatchIssues?.length&&<div className="notice warning" role="alert"><TriangleAlert/><span>以下派发任务需处理，暂时无法确认通过。{record.dispatchIssues.join(' / ')}</span></div>}
     {record.stale.length>0&&<div role="alert" className="notice warning"><TriangleAlert/>任务依据已改变，需重新执行后复验 · {record.stale.join('，')}</div>}
+    {visible&&<ReviewMedia task={task} key={mediaRevision}/>}
     <Facts task={task} Sheet={Sheet} record={record}/>
     <div className="between wf-files-title">
       <strong>验收附件 · {record.files.length} / 5</strong>

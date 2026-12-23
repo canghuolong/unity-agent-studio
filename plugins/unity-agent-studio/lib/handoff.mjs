@@ -40,8 +40,7 @@ function page(meta,body,offset){
 // Preserve the exact code between Markdown fences, including CRLF and the
 // final newline. Small snippets and large sources share the same reader.
 // The full result remains readable even for unrecognised/unfinished fences.
-function sources(role,body,inline,add){
-  const refs=[]
+export function* codeBlocks(body){
   const fences=/^ {0,3}([\x60]{3,}|~{3,})[ \t]*([^\r\n]*)\r?(?:\n|$)/gm
   let opening
   for(const m of body.matchAll(fences)){
@@ -52,14 +51,22 @@ function sources(role,body,inline,add){
     }
     if(tag||marker[0]!==opening.marker[0]||marker.length<opening.marker.length)continue
     const lang=opening.tag.split(/\s/,1)[0]
-    if(m.index>opening.start&&/^(?:csharp|cs|c#|html?|shader|hlsl|cginc|glsl|python|py|js|jsx|javascript|ts|typescript|lua|css|xml|json|yaml|cpp|c)$/i.test(lang)){
+    if(m.index>opening.start)yield {lang,code:body.slice(opening.start,m.index)}
+    opening=null
+  }
+  if(opening)yield {lang:opening.tag.split(/\s/,1)[0],code:null}
+}
+
+function sources(role,body,inline,add){
+  const refs=[]
+  for(const {lang,code} of codeBlocks(body)){
+    if(code&&/^(?:csharp|cs|c#|html?|shader|hlsl|cginc|glsl|python|py|js|jsx|javascript|ts|typescript|lua|css|xml|json|yaml|cpp|c)$/i.test(lang)){
       const id=role+'.source.'+(refs.length+1)
-      const meta=add(id,lang+' 代码块 '+(refs.length+1),body.slice(opening.start,m.index))
+      const meta=add(id,lang+' 代码块 '+(refs.length+1),code)
       meta.inResult=!!inline
       refs.push(meta)
       if(refs.length===24)break
     }
-    opening=null
   }
   return refs
 }

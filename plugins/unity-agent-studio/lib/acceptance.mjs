@@ -1,4 +1,5 @@
 import {nameOf} from './dispatch.mjs'
+import {reviewPreviews} from './preview.mjs'
 import {randomUUID} from 'node:crypto'
 import {digest,parseAttachment,trackFiles,changedFiles} from './evidence.mjs'
 
@@ -185,6 +186,10 @@ export function createAcceptance(db,documents){
   }
   function dispatch(action,t,p,save){
     if(t.status!=='done')throw Error('只能验收已完成的任务')
+    if(action==='acceptance.previews'){
+      if(Object.keys(p).some(k=>k!=='path'&&k!=='id'))throw Error('预览参数无效')
+      return reviewPreviews(db,t,lookup)
+    }
     const row=lookup.get(t.id)
     const record=row?JSON.parse(row.body):initial(t,{legacy:true})
     if(action==='acceptance.source'){

@@ -19,7 +19,15 @@ export function download(blob,name){
   setTimeout(()=>URL.revokeObjectURL(url),30000)
 }
 
-function Player({clip,adjust}){
+export function stopSounds(except,rewind=true){
+  for(const player of document.querySelectorAll('.sfx-track audio')){
+    if(player===except)continue
+    player.pause()
+    if(rewind&&player.readyState)player.currentTime=0
+  }
+}
+
+function Player({clip,adjust,variant,sync}){
   const audio=useRef(null)
   const [playing,toggle]=useState(false), [progress,seek]=useState(0),[error,fail]=useState('')
   useEffect(()=>{
@@ -28,20 +36,32 @@ function Player({clip,adjust}){
     player.src=url
     return ()=>{player.pause();player.removeAttribute('src');URL.revokeObjectURL(url)}
   },[clip.base64])
-  async function play(){
+  async function play(linked=false){
+    const player=audio.current
     try{
       fail('')
-      if(audio.current.paused){
-        for(const other of document.querySelectorAll('.sfx-track audio'))if(other!==audio.current)other.pause()
-        await audio.current.play()
-      }else audio.current.pause()
-    }catch{fail('当前页面无法播放，请下载 WAV 试听。')}
+      if(!linked&&!player.paused){player.pause();return}
+      stopSounds(player,!!variant)
+      if(linked){
+        player.currentTime=0
+        sync()
+      }
+      await player.play()
+    }catch(e){
+      // A second click or closing the tab may cancel an in-flight play().
+      if(e.name!=='AbortError'&&audio.current===player)fail('当前页面无法播放，请下载 WAV 试听。')
+    }
   }
   return <div className="sfx-track">
-    <audio ref={audio} preload="metadata" onPlay={()=>toggle(true)} onPause={()=>toggle(false)}
+    {variant&&<div className="between rv-take">
+      <strong>音效 {variant}</strong>
+      {sync&&<button type="button" className="option on" title={'从头播放特效，同时试听音效 '+variant}
+        onClick={()=>play(true)}><Play/>联播 {variant}</button>}
+    </div>}
+    <audio ref={audio} preload={variant?'auto':'metadata'} onPlay={()=>toggle(true)} onPause={()=>toggle(false)}
       onEnded={()=>seek(0)} onTimeUpdate={e=>seek(e.target.currentTime/(e.target.duration||1))}/>
     <div className="row sfx-player">
-      <button className="sfx-play" type="button" aria-label={playing?'暂停':'试听'} title={playing?'暂停':'试听'} onClick={play}>
+      <button className="sfx-play" type="button" aria-label={playing?'暂停':'试听'} title={playing?'暂停':'试听'} onClick={()=>play()}>
         {playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}
       </button>
       <div className="sfx-wave" aria-label="音效波形" role="img">
@@ -50,7 +70,7 @@ function Player({clip,adjust}){
       <strong>{clip.spec.durationMs} ms</strong>
     </div>
     <div className="between sfx-file">
-      <span><strong>{clip.label}</strong> <code>{clip.name}</code>
+      <span>{!variant&&<strong>{clip.label} </strong>}<code>{clip.name}</code>
         <small>48 kHz · 16 位 · 单声道 · 峰值 {clip.peakDb} dBFS</small>
       </span>
       <div className="row">
@@ -109,14 +129,14 @@ export function SoundLab({path,go,initial,onClose}){
   </section>
 }
 
-function SavedClip({t,index,adjust}){
+export function SavedClip({t,index,adjust,variant,sync}){
   const [clip,put]=useState(null),[error,fail]=useState('')
   useEffect(()=>{
     let current=true
     rpc('audio.read',{path:t.path,id:t.id,index}).then(data=>{if(current)put(data)}).catch(e=>{if(current)fail(e.message)})
     return ()=>{current=false}
   },[t.id,t.path,index])
-  return clip?<Player clip={clip} adjust={adjust}/>:<p>{error||'正在读取 WAV…'}</p>
+  return clip?<Player clip={clip} adjust={adjust} variant={variant} sync={sync}/>:<p role={error?'alert':'status'}>{variant&&'音效 '+variant+' · '}{error||'正在读取 WAV…'}</p>
 }
 
 export function AudioResults({t,Sheet,go}){

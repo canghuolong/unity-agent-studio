@@ -256,6 +256,91 @@ test('rechecks read only shared evidence by default and keep uploaded pictures o
   assert.deepEqual(w.calls.at(-1).deliveryImages,['data:image/png;base64,'+png])
 })
 
+test('review previews follow approved worker IDs through repeated summaries and never rerun or accept tasks',async t=>{
+  const html='<!doctype html>\r\n<html><title>闪光</title><canvas></canvas><script>/*'+ '水晶'.repeat(5100) +'*/</script></html>\r\n'
+  const rows=[assignment('art'),assignment('audio'),assignment('test',['art'])]
+  const w=await flow(t,rows,{run:async(req,task)=>{
+    if(req.renderSound)for(const durationMs of [480,360])await req.renderSound({preset:'coin',seed:42,pitch:0,level:65,durationMs})
+    return response(task==='工作 art'?'交付\r\n```html\r\n'+html+'```\r\n私有附注':task)
+  }})
+  const original=await w.create()
+  const previews=id=>w.send('acceptance.previews',{id})
+  await assert.rejects(previews(original.id),/完成/)
+  await w.approve(original)
+  const first=await w.done(original)
+  const recheck=async prev=>w.done(await w.send('dispatch.resummarize',await rerunOptions(w,prev)))
+  const second=await recheck(first),third=await recheck(second)
+  const art=first.dispatch.tasks[0].id
+  const n=w.calls.length
+  w.restart()
+  for(const id of [art,first.id,second.id,third.id]){
+    const before=await w.send('acceptance.get',{id})
+    const result=await previews(id)
+    assert.equal(result.effects.length,1)
+    const fx=result.effects[0]
+    assert.equal(fx.role,'art')
+    assert.equal(fx.html,html)
+    assert.equal(fx.sha256,createHash('sha256').update(html).digest('hex'))
+    assert.equal(fx.title,'闪光')
+    assert.ok(!JSON.stringify(result).includes('私有附注'))
+    assert.deepEqual(result.warnings,[])
+    assert.deepEqual(await w.send('acceptance.get',{id}),before)
+    if(id!==art)for(const [index,ms] of [480,360].entries())
+      assert.equal((await w.send('audio.read',{id,index})).spec.durationMs,ms)
+  }
+  assert.equal(w.calls.length,n)
+  assert.deepEqual((await previews(first.dispatch.tasks[2].id)).effects,[])
+  await assert.rejects(w.send('acceptance.previews',{id:first.id,child:art}),/参数/)
+  await w.open(w.b)
+  await assert.rejects(previews(first.id),/项目/)
+})
+
+test('an unrelated or altered member cannot supply an effect to the review pane',async t=>{
+  const w=await flow(t,[assignment('art')],{run:async()=>response('<html>原始动画</html>')})
+  const root=await w.create()
+  await w.approve(root)
+  const done=await w.done(root)
+  const child=await w.detail(done.dispatch.tasks[0])
+  const read=()=>w.send('acceptance.previews',{id:root.id})
+  assert.equal((await read()).effects.length,1)
+  const db=new DatabaseSync(join(w.profile,'studio.sqlite'))
+  try{
+    const change=db.prepare('UPDATE tasks SET body=? WHERE id=?')
+    for(const patch of [{parent:'different'},{role:'code'},{status:'failed'},{result:'<html>已替换</html>'}]){
+      change.run(JSON.stringify({...child,...patch}),child.id)
+      const result=await read()
+      assert.equal(result.effects.length,0)
+      assert.equal(result.warnings.length,1)
+    }
+  }finally{db.close()}
+})
+
+test('review previews expose only unmodified tracked HTML under Assets, never arbitrary paths',async t=>{
+  const html='<html><body><canvas></canvas></body></html>'
+  const w=await flow(t,[assignment('art')],{access:{art:'write'},run:async(req,task)=>{
+    writeFileSync(join(req.cwd,'Assets/Glow.html'),html)
+    writeFileSync(join(req.cwd,'Assets/Glow.html.meta'),'guid: 456')
+    writeFileSync(join(req.cwd,'hidden.html'),'<html>hidden</html>')
+    req.onEvent({type:'files',paths:['Assets/Glow.html','hidden.html']})
+    return response('交付文件 Assets/Glow.html')
+  }})
+  const root=await w.create()
+  const args=await w.approval(root)
+  args.tasks[0].access='write'
+  await w.send('dispatch.approve',args)
+  const done=await w.done(root)
+  assert.equal(done.status,'done',done.error)
+  const read=()=>w.send('acceptance.previews',{id:root.id})
+  const delivered=await read()
+  assert.deepEqual(delivered.effects.map(f=>f.html),[html])
+  assert.equal(delivered.effects[0].title,'Glow.html')
+  await assert.rejects(w.send('acceptance.previews',{id:root.id,file:'hidden.html'}),/参数/)
+  writeFileSync(join(w.a,'Assets/Glow.html'),'<html>NEW DOCUMENT</html>')
+  const changed=await read()
+  assert.deepEqual(changed.effects,[])
+  assert.match(changed.warnings.join(' '),/变化|改变|校验/)
+})
+
 test('project source resolves from tracked hash only, changed files and isolated roles do not receive bytes',async t=>{
   const source='class RareDrop { public int Score => 521; }'
   const reads=[]

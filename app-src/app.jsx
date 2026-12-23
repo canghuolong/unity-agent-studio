@@ -60,6 +60,11 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,re
  const [copied,setCopied]=use(false),[proposing,propose]=use(false),[submitted,mark]=use(false)
  const finished=!sim&&t.status==='done'
  const [opened,remember]=use(false),[checked,observe]=use('')
+ const output=useRef(null)
+ function openReview(){
+  setTab(3)
+  if(tab===3)output.current?.scrollIntoView({block:'start'})
+ }
  effect(()=>{if(tab===3)remember(true)},[tab])
  const sub=all.filter(x=>x.parent===t.id)
  const content=tab===1?t.diff:tab===2?t.result||t.error:null
@@ -67,7 +72,7 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,re
  {t.peer&&<button className="link" onClick={()=>go(t.peer.role,t.peer.id)}>查看{roles[t.peer.role][0]}独立复核<ArrowUpRight/></button>}
  {t.parent&&<button className="link" onClick={()=>go('lead',t.parent)}><ChevronLeft/>{t.dispatched?'返回主控派发':'查看团队任务'}</button>}
  <section className="card task">
- <div className="between"><span className="eyebrow">当前任务{t.round?' · 第 '+t.round+' 轮':''}</span><div className="row"><Status value={statusOf(t)}/>{finished&&<button className="option on" onClick={()=>setTab(3)}><CheckCheck/>{verdictNames[checked]||(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</button>}{busy(t)&&!sim&&<button className="stop" onClick={stop}><Square size={11} fill="currentColor"/>停止{(t.parent&&!t.dispatched)||t.dispatch?.approvedAt?'整组':''}</button>}</div></div>
+ <div className="between"><span className="eyebrow">当前任务{t.round?' · 第 '+t.round+' 轮':''}</span><div className="row"><Status value={statusOf(t)}/>{finished&&<button className="option on" onClick={openReview}><CheckCheck/>{verdictNames[checked]||(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</button>}{busy(t)&&!sim&&<button className="stop" onClick={stop}><Square size={11} fill="currentColor"/>停止{(t.parent&&!t.dispatched)||t.dispatch?.approvedAt?'整组':''}</button>}</div></div>
  <h2 className="prompt">{t.prompt}</h2><div className="meta"><Clock3/>{time(t.created,true)}<em/> {sim?'示例任务':t.local?'本机合成':t.dispatch?'主控任务派发':t.team?'团队协作':t.fullAccess?'完全权限':t.writable?'允许写入':'只读任务'}</div>
  {t.context&&<div className="am-snapshot">项目资料 v{t.context.revision} · {t.context.enabled} 条知识 · {t.context.hasRules?'已加载开发规范':'暂无开发规范'}</div>}
  {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
@@ -80,9 +85,9 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,re
  {proposing&&<Propose t={t} Sheet={Sheet} close={()=>propose(false)} finish={()=>{propose(false);mark(true)}}/>}
  {!t.dispatch&&sub.length>0&&<div className="children">{sub.map(s=><button className="pill" key={s.id} onClick={()=>go(s.role,s.id)}><Status value={statusOf(s)} dot/>{roles[s.role][0]}<ArrowUpRight/></button>)}</div>}
  </section>
- {!!t.audio?.length&&<AudioResults t={t} go={go} Sheet={Sheet} key={t.id}/>}
- <section className="card output"><div className="tabs">{(finished?[...tabs,'任务验收']:tabs).map((name,i)=><button className={cls(i===tab&&'selected')} key={name} onClick={()=>setTab(i)}>{name}{i===1&&t.diff&&<b/>}</button>)}{content&&<button className="icon" title="复制内容" onClick={async()=>{try{await navigator.clipboard.writeText(content);setCopied(true);setTimeout(()=>setCopied(false),1800)}catch{window.getSelection()?.selectAllChildren(document.querySelector('.output pre'))}}}>{copied?<Check/>:<Copy/>}</button>}</div>
- {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel task={t} visible={tab===3} observe={observe} Sheet={Sheet} draft={reviewDraft} edit={editReview} changed={changed} retry={retry}/>}</div>}
+ {tab!==3&&!!t.audio?.length&&<AudioResults t={t} go={go} Sheet={Sheet} key={t.id}/>}
+ <section ref={output} className="card output"><div className="tabs">{(finished?[...tabs,'任务验收']:tabs).map((name,i)=><button className={cls(i===tab&&'selected')} key={name} onClick={i===3?openReview:()=>setTab(i)}>{name}{i===1&&t.diff&&<b/>}</button>)}{content&&<button className="icon" title="复制内容" onClick={async()=>{try{await navigator.clipboard.writeText(content);setCopied(true);setTimeout(()=>setCopied(false),1800)}catch{window.getSelection()?.selectAllChildren(document.querySelector('.output pre'))}}}>{copied?<Check/>:<Copy/>}</button>}</div>
+ {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel task={t} output={output} visible={tab===3} observe={observe} Sheet={Sheet} draft={reviewDraft} edit={editReview} changed={changed} retry={retry}/>}</div>}
  {tab===3&&finished?null:tab===0?<div className="logs">{t.logs.slice().reverse().map((line,i)=><div key={i}><time>{time(line.at)}</time><i/><div className="chat-line">{line.text}
    {!sim&&!t.local&&!t.question&&(!busy(t)||t.canSteer)&&!line.text.startsWith('等待回复 · ')&&(line.commentary||/[?？]$/.test(line.text.trim()))&&
     <button className="link chat-quote" aria-label="引用工作记录并回复" onClick={()=>quote(line.text)}>回复</button>}
