@@ -1,8 +1,32 @@
 import {nameOf} from './dispatch.mjs'
+import {referenceLines,referenceContext} from './reference-context.mjs'
+
+export function referenceLabel(f){
+  if(f.resolvedByHash)return '同名 · 指纹已核对'
+  const label=f.match==='historical'?(f.context==='source'?'来源原件':'历史对照')
+    :{selected:'选定版本',other:'其他版本',ambiguous:'同名待核对'}[f.match]
+  return label+(f.byHash?' · SHA-256':'')
+}
 
 const canonical=s=>s.normalize('NFC').toLowerCase()
 const statuses={current:'已核对当前版本',old:'沿用旧证据',mixed:'多版本引用',unknown:'待人工核对'}
 const item=(role,name)=>nameOf(role)+' · '+name
+
+// Sample locations independently of the assessment. Reserve an example of
+// each kind of evidence so that a long list cannot hide a conflicting binding.
+const category=f=>f.match+':'+(f.context||(f.where.endsWith(' · Tooltip')?'binding':f.byHash?'hash':'name'))
+function sample(bucket,f){
+  if(bucket.some(x=>x.where===f.where&&x.name===f.name&&x.match===f.match&&x.byHash===f.byHash&&x.context===f.context))return
+  if(bucket.length>=12){
+    const kinds=bucket.map(category)
+    if(kinds.includes(category(f)))return
+    const duplicate=kinds.findLastIndex((kind,i)=>kinds.indexOf(kind)!==i)
+    if(duplicate<0)return
+    bucket.splice(duplicate,1)
+  }
+  bucket.push(f)
+  return true
+}
 
 // Restrict comparisons to real siblings in this approved series. A substring,
 // an unrelated .wav, or a word such as "passed" never establishes provenance.
@@ -13,44 +37,58 @@ function scan(texts,candidates,pick){
     if(/\.[a-z0-9]+$/i.test(key))names.set(key,[...(names.get(key)||[]),p])
     hashes.set(p.sha256,p)
   }
-  const findings=[],seen=new Set()
-  let old=false,current=false,exact=false,ambiguous=false
-  function note(hits,where,line,byHash,report){
-    const same=hits.some(p=>p.sha256===pick.sha256)
-    const alsoOld=hits.some(p=>p.sha256!==pick.sha256)
-    const match=same&&alsoOld?'ambiguous':same?'selected':'other'
-    if(match==='ambiguous')ambiguous=true
-    if(match==='other')old=true
-    if(match==='selected'){
-      current=true
-      if(byHash&&!report)exact=true
-    }
-    const name=hits[0].name
-    const key=JSON.stringify([where,name,match,byHash])
-    if(seen.has(key)||findings.length>=12)return
-    seen.add(key)
-    findings.push({where,line,role:pick.role,name,match,byHash})
-  }
-  for(const {where,body,report} of texts){
-    let line=1,offset=0,start=0
-    for(const m of body.matchAll(/[A-Za-z0-9_\p{L}\p{M}\p{N}+-]+(?:\.[A-Za-z0-9_\p{L}\p{M}\p{N}+-]+)*/gu)){
-      const value=m[0]
-      if(value.length>240||(!value.includes('.')&&value.length<64))continue
-      let token=canonical(value)
-      if(!names.has(token)&&!hashes.has(token)){
-        // Chinese prose can omit spaces around an ASCII filename.
-        token=token.replace(/^[\p{Script=Han}]+|[\p{Script=Han}]+$/gu,'')
+  const actual=[],history=[]
+  let old=false,current=false,exact=false,ambiguous=false,oldBinding=false,currentBinding=false
+  for(const material of texts){
+    const {where,report}=material
+    let selectedHash=false,otherHash=false
+    const unresolved=[]
+    for(const row of referenceLines(material)){
+      for(const m of row.text.matchAll(/[A-Za-z0-9_\p{L}\p{M}\p{N}+-]+(?:\.[A-Za-z0-9_\p{L}\p{M}\p{N}+-]+)*/gu)){
+        const value=m[0]
+        if(value.length>240||(!value.includes('.')&&value.length<64))continue
+        let token=canonical(value),start=m.index,end=start+value.length
+        if(!names.has(token)&&!hashes.has(token)){
+          // Preserve surrounding Chinese prose for classifying this hit.
+          const bare=value.replace(/^[\p{Script=Han}]+|[\p{Script=Han}]+$/gu,'')
+          token=canonical(bare)
+          start+=value.indexOf(bare)
+          end=start+bare.length
+        }
+        const byHash=hashes.has(token)
+        const hits=byHash?[hashes.get(token)]:names.get(token)
+        if(!hits)continue
+        const {area,context,binding}=referenceContext(row,start,end)
+        const f={where:where+area,line:row.line,role:pick.role,name:hits[0].name,byHash}
+        if(context){
+          sample(history,{...f,match:'historical',context})
+          continue
+        }
+        const same=hits.some(p=>p.sha256===pick.sha256)
+        const alsoOld=hits.some(p=>p.sha256!==pick.sha256)
+        f.match=same&&alsoOld?'ambiguous':same?'selected':'other'
+        if(f.match==='ambiguous'){
+          ambiguous=true
+        }else if(f.match==='other'){
+          old=true
+          if(binding)oldBinding=true
+          if(byHash)otherHash=true
+        }else{
+          current=true
+          if(binding)currentBinding=true
+          if(byHash&&!report)exact=selectedHash=true
+        }
+        if(sample(actual,f)&&f.match==='ambiguous')unresolved.push(f)
       }
-      const byHash=hashes.has(token)
-      const hits=byHash?[hashes.get(token)]:names.get(token)
-      if(!hits)continue
-      for(;offset<m.index;offset++)if(body.charCodeAt(offset)===10){line++;start=offset+1}
-      const field=body.slice(Math.max(start,m.index-130),m.index)
-      const area=/\bTooltip\s*\(/i.test(field)?' · Tooltip':/推荐|绑定|\bPickup Clip\b/.test(field)?' · 接入说明':''
-      note(hits,where+area,line,byHash,report)
+    }
+    // A matching digest in the same material resolves a duplicate filename.
+    // A historical hash, a private report or contradictory hashes cannot.
+    if(selectedHash&&!otherHash)for(const f of unresolved){
+      f.match='selected'
+      f.resolvedByHash=true
     }
   }
-  return {findings,old,current,exact,ambiguous}
+  return {findings:[...actual,...history],old,current,exact,ambiguous,oldBinding,currentBinding}
 }
 
 function assess(entry,texts,pick,options){
@@ -64,13 +102,14 @@ function assess(entry,texts,pick,options){
   const depends=owner.dispatch.tasks.find(r=>r.id===child.id)?.dependsOn.includes(pick.role)
   if(!refs.findings.length&&!depends&&!received.length)return
   let status='unknown',reason='缺少与选定文件对应的明确引用'
-  const bindings=refs.findings.filter(f=>f.where.endsWith(' · Tooltip'))
-  if(child.role==='code'&&bindings.some(f=>f.match==='other')&&!bindings.some(f=>f.match==='selected')){
+  if(child.role==='code'&&refs.oldBinding&&!refs.currentBinding){
     status='old';reason='源码中的 Tooltip 仍指向其他版本'
   }else if(refs.old&&refs.current){
-    status='mixed';reason='同时提及选定和其他版本，请区分实际使用与历史对比'
+    status='mixed';reason='同时引用选定版本和其他版本，请核对实际接入或测试对象'
   }else if(refs.old||changed&&!supplied&&!refs.exact){
     status='old';reason=refs.old?'材料仍引用其他版本':'任务执行时使用的是其他版本的前置交付'
+  }else if(!refs.current&&!refs.ambiguous&&refs.findings.length){
+    reason='仅有历史对照或来源记录，缺少实际接入或复验证据'
   }else if(refs.ambiguous&&!refs.exact&&!supplied){
     reason='同名文件内容不同，缺少可对应的 SHA-256'
   }else if(refs.exact||supplied&&(refs.current||refs.ambiguous)){

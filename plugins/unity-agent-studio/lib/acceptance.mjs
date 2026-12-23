@@ -1,5 +1,6 @@
 import {nameOf} from './dispatch.mjs'
 import {createDeliveries} from './delivery.mjs'
+import {referenceLabel} from './references.mjs'
 import {reviewPreviews} from './preview.mjs'
 import {randomUUID} from 'node:crypto'
 import {digest,parseAttachment,trackFiles,changedFiles} from './evidence.mjs'
@@ -94,8 +95,10 @@ function deliveryReport(r){
   if(d.historical.length)lines.push('- 以下选定项来自历史交付，与原汇总的成员不同 · '+d.historical.map(nameOf).join('、'))
   for(const row of d.checks){
     lines.push('- '+nameOf(row.role)+' · '+row.label+' · '+row.reason)
-    for(const f of row.findings)lines.push('  - '+f.where+' 第 '+f.line+' 行 · '+f.name+' · '+
-      ({selected:'选定版本',other:'其他版本',ambiguous:'同名待核对'}[f.match])+(f.byHash?' · SHA-256':''))
+    const location=f=>f.where+' 第 '+f.line+' 行 · '+f.name+' · '+referenceLabel(f)
+    const history=row.findings.filter(f=>f.match==='historical')
+    for(const f of row.findings)if(f.match!=='historical')lines.push('  - '+location(f))
+    if(history.length)lines.push('  - 历史对照（不计入实际引用）',...history.map(f=>'    - '+location(f)))
   }
   for(const s of d.suggestions)lines.push('- 关联返工建议 · '+nameOf(s.role)+' · '+s.feedback.replaceAll('\n',' '))
   return lines

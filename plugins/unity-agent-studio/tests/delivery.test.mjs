@@ -280,3 +280,27 @@ test('a second window changing a pick while dispatch inspects the project invali
   assert.deepEqual(w.calls,[])
   assert.equal((await w.send('dispatch.versions',{id:w.next.id})).latestId,w.next.id)
 })
+
+test('review export separates provenance from the selected delivery without rewriting the approved record',async t=>{
+  const w=await fixture(t,{
+    code:([a,b])=>code(b.name)+'\n旧版 '+a.name+' 仅保留为历史对照',
+    test:([a,b])=>'| 最终文件 | '+b.name+' |\n| 来源原件 | '+a.name+' |'
+  })
+  const [a,b]=w.clips
+  const {options}=(await w.read()).delivery
+  const saved=await w.select({keys:[options.find(p=>p.name===b.name).key]})
+  const id=w.next.id
+  const approved=await w.send('acceptance.review',{id,version:saved.version,decision:'accept',
+    items:saved.criteria.map(()=>({status:'pass',evidence:'已人工核对'}))})
+  const {markdown}=await w.send('acceptance.report',{id})
+  assert.match(markdown,/程序 · 已核对当前版本/)
+  assert.match(markdown,/测试 · 已核对当前版本/)
+  assert.match(markdown,/历史对照（不计入实际引用）/)
+  assert.ok(markdown.includes('测试交付 第 2 行 · '+a.name+' · 来源原件'))
+  assert.ok(markdown.includes(b.name+' · 选定版本'))
+  assert.doesNotMatch(markdown,/多版本引用|关联返工建议|undefined/)
+  assert.deepEqual((await w.read()).selection,approved.selection)
+  assert.equal((await w.read()).verdict,'accepted')
+  assert.equal((await w.read()).version,approved.version)
+  assert.deepEqual(w.calls,[])
+})

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "unity-agent-studio",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "管理 Unity 团队、自定义 Agent 和工作流，支持选定最终版本、核对交付引用、定向返工、编辑器验证、音效合成、项目记忆与知识审核。",
   "extensions": {
     "com.openai": {

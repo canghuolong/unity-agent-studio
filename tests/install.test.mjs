@@ -34,7 +34,7 @@ test('one installer registers GitHub or a local ZIP, verifies the result, and is
   for (const remote of [false,true]) {
     const f=fixture()
     const result=f.run({remote})
-    assert.equal(result.version,'2.3.1')
+    assert.equal(result.version,'2.3.2')
     assert.equal(result.action,'installed')
     assert.equal(result.source,remote?github:f.root)
     assert.deepEqual(f.writes(),['plugin marketplace add '+(remote?'canghuolong/unity-agent-studio':f.root)+' --json','plugin add '+pluginId+' --json'])

@@ -1,12 +1,12 @@
 import React,{useState,useEffect} from 'react'
 import {ArrowRight,Check,CheckCheck,ChevronRight,FileCheck2,Link2,ShieldCheck,TriangleAlert} from 'lucide-react'
 import {nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {referenceLabel} from '../plugins/unity-agent-studio/lib/references.mjs'
 import {rpc} from './bridge'
 import {SavedClip,stopSounds} from './sound'
 
 const labels={art:'美术',audio:'音效',code:'程序'}
 const tag=p=>'第 '+p.edition+' 版'+(p.kind==='wav'?' · '+(p.refined?'精修版':String.fromCharCode(65+p.clipIndex)):'')
-const matches={selected:'选定版本',other:'其他版本',ambiguous:'同名待核对'}
 const show=d=>d&&(d.options.length||d.warnings.length)
 const proposal=d=>d.suggestions.length?'查看关联返工建议':d.historical.length?'查看组合汇总清单':''
 const badge=(status,text)=><span className={'dl-badge '+status}>{text}</span>
@@ -33,11 +33,12 @@ export function DeliverySummary({record,open,linked}){
 }
 
 function CheckRow({item}){
-  const refs=item.findings.filter(f=>f.match!=='selected')
+  const refs=item.findings.filter(f=>f.match==='other'||f.match==='ambiguous')
+  const history=item.findings.filter(f=>f.match==='historical')
   const extra=item.findings.filter(f=>f.match==='selected')
   const location=(f,i)=><div className="dl-finding" key={i}>
     <span>{f.where} 第 {f.line} 行</span>
-    <code>{f.name}</code><span>{matches[f.match]}{f.byHash?' · SHA-256':''}</span>
+    <code>{f.name}</code><span>{referenceLabel(f)}</span>
   </div>
   return <div className="dl-check">
     <div className="dl-line">
@@ -49,6 +50,10 @@ function CheckRow({item}){
     {!!extra.length&&<details>
       <summary>查看匹配的引用 · {extra.length}</summary>
       {extra.map(location)}
+    </details>}
+    {!!history.length&&<details className="dl-history">
+      <summary>历史对照 · {history.length}<span>不计入实际引用</span></summary>
+      {history.map(location)}
     </details>}
   </div>
 }

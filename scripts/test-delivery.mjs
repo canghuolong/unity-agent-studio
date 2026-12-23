@@ -88,3 +88,39 @@ test('selecting original B auditions the saved take and keeps the current batch 
     assert.equal(w.calls.length,0)
   })
 })
+
+test('comparison and provenance stay inspectable without warning, while an actual change warns again',async t=>{
+  const w=await fixture(t,{
+    code:([a,b])=>'Pickup Clip 绑定 '+b.name+'\n旧版 '+a.name+' 仅作历史对照',
+    test:([a,b])=>'| 最终文件 | '+b.name+' |\n| 来源原件 | '+a.name+' |'
+  })
+  const [a,b]=w.clips
+  const option=name=>saved.delivery.options.find(p=>p.name===name)
+  const saved=await w.read()
+  const checked=await w.select({keys:[option(b.name).key]})
+  await browserStudio(t,w,async({page,button,shot})=>{
+    await page.locator('.desk-inbox .desk-open').first().click()
+    const pane=page.locator('.dl-summary'),sheet=page.getByRole('dialog')
+    await button('核对最终版本',pane).click()
+    await sheet.getByText('仍需 Unity 实测',{exact:true}).waitFor()
+    assert.equal(await sheet.locator('.dl-check .dl-badge.current').count(),2)
+    assert.equal(await sheet.locator('.dl-other').count(),0)
+    assert.doesNotMatch(await sheet.innerText(),/多版本引用|其他版本|同名待核对/)
+    const details=sheet.locator('.dl-history')
+    assert.equal(await details.count(),2)
+    for(const row of await details.all()){
+      await row.locator('summary').click()
+      assert.ok((await row.innerText()).includes(a.name))
+      assert.match(await row.innerText(),/第 2 行/)
+    }
+    assert.match(await details.last().innerText(),/来源原件/)
+    await shot('delivery-history')
+    await sheet.getByLabel('最终音效').selectOption(option(a.name).key)
+    await sheet.getByText('引用旧版本',{exact:true}).waitFor()
+    assert.equal(await sheet.locator('.dl-check .dl-badge.old').count(),2)
+    assert.ok((await sheet.locator('.dl-other').first().innerText()).includes(b.name))
+    await page.keyboard.press('Escape')
+    assert.deepEqual((await w.read()).selection,checked.selection)
+    assert.equal(w.calls.length,0)
+  })
+})

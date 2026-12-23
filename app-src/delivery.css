@@ -28,12 +28,15 @@
 .dl-checks>small{display:block;padding:10px 0}
 .dl-check,.dl-unity{padding:10px 0}
 .dl-check details{margin-top:5px}
+.dl-check .dl-history summary,.dl-history .dl-finding code{color:var(--dim)}
+.dl-history summary span{margin-left:10px}
 .dl-other{margin-top:7px}
 .dl-other .dl-finding code{font-size:12px;color:var(--danger)}
 .dl-criterion summary{cursor:pointer;color:var(--dim);font-size:12px}
 .dl-criterion{margin:4px 0}
 .dl-switch{padding:0 8px}
-.dl-finding{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:baseline;font-size:12px;line-height:1.6;color:var(--dim);margin-top:4px}
+.dl-finding{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 134px;gap:8px;align-items:baseline;font-size:12px;line-height:1.6;color:var(--dim);margin-top:4px}
+.dl-finding span:last-child{text-align:right}
 .dl-finding code{color:var(--ink);font-family:Consolas,"SFMono-Regular",monospace;font-size:12px}
 .dl-advice{background:var(--tint);color:var(--purple);padding:10px 13px;font-size:13px;border-radius:10px}
 .dl-retained{display:block;color:var(--purple);overflow-wrap:anywhere}
