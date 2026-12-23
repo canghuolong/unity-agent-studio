@@ -11,9 +11,11 @@ import {Projects,ProjectLinks,Records,shortName} from './projects'
 import {Settings2,SlidersHorizontal,BookOpen,ScrollText,Folders,Layers} from 'lucide-react'
 import {Agents,accessNames} from './agents'
 import {ParallelBar,FileWarnings} from './parallel'
+import {Workflows} from './workflows'
 import {PlanEditor,DispatchProgress,PendingPlans,DeliveryManifest} from './dispatch'
 import {ChatMode,ChatHistory,LiveReply,ChatInbox} from './conversation'
-const roles={
+import {ProjectRoles,catalogFor} from './custom-agents'
+const builtin={
   lead:['主控',BrainCircuit,'拆解需求，调度团队，整合交付','#7255d9','拆解角色技能系统的开发任务，列出依赖和验收标准。'],
   design:['策划',Gamepad2,'玩法设计、数值与规则','#d48628','设计一个能在战斗中打断的蓄力技能，列出数值和边界条件。'],
   code:['程序',CodeXml,'C# 架构与功能实现','#386fdb','设计一套角色技能系统，支持主动技能、被动技能和冷却管理。'],
@@ -22,18 +24,18 @@ const roles={
   test:['测试',FlaskConical,'边界用例与回归验证','#159476','针对技能冷却、打断和连发，列出可执行的测试用例。'],
   review:['审查',ScanSearch,'代码质量与风险检查','#3788a7','审查当前项目脚本的资源释放、空引用和性能风险。']
 }
-const ids=Object.keys(roles)
+const builtinIds=Object.keys(builtin)
 const statusOf=t=>t?.awaitingReply||t?.question?'waiting':t?.status
 const labels={review:'待审核',waiting:'等待回复',running:'运行中',done:'已完成',stopped:'已停止',failed:'失败',queued:'等待中',idle:'空闲'}
 const tabs=['工作记录','文件变更','执行结果']
 const busy=t=>t&&['running','queued'].includes(t.status)
 const time=(ts,date=false)=>new Date(ts).toLocaleString('zh-CN',{month:date?'2-digit':undefined,day:date?'2-digit':undefined,hour:'2-digit',minute:'2-digit',second:date?undefined:'2-digit',hour12:false})
 const cls=(...v)=>v.filter(Boolean).join(' ')
-function Icon({role,size=20}){const I=roles[role][1];return <span className="avatar" style={{'--accent':roles[role][3]}}><I size={size}/></span>}
+function Icon({role,size=20}){const roles=React.useContext(ProjectRoles),I=(roles[role]||builtin.review)[1];return <span className="avatar" style={{'--accent':(roles[role]||builtin.review)[3]}}><I size={size}/></span>}
 function Status({value='idle',dot=false}){return <span className={cls('status',value,dot&&'dot')} title={labels[value]}><i/>{!dot&&labels[value]}</span>}
 function Logo(){return <svg viewBox="0 0 48 48" width="34" height="34"><rect width="48" height="48" rx="13" fill="#6854d8"/><g fill="white"><path d="m24 6 16 9-6 3.5-10-5.7-10 5.7L8 15z"/><path d="m8 19 6 3.5v7l7 4V41L8 33.5zM40 19l-6 3.5v7l-7 4V41l13-7.5z"/><path d="m24 18 6 3.5V28l-6 3.5-6-3.5v-6.5z"/></g></svg>}
 function Sample(){
- const tasks=ids.map((role,i)=>({id:role,role,status:['running','done','running','done','done','queued','idle'][i],created:Date.now()-480000,
+ const tasks=builtinIds.map((role,i)=>({id:role,role,status:['running','done','running','done','done','queued','idle'][i],created:Date.now()-480000,
   prompt:['统筹角色技能系统开发','角色技能数值与释放规则','实现角色技能系统','技能图标与状态规范','制作技能提示音','技能冷却边界测试','技能系统代码审查'][i],
   steps:['分析现有架构','设计技能接口','编写技能逻辑','编写单元测试'].map((step,n)=>({step,status:n<2?'completed':n===2?'inProgress':'pending'})),
   logs:['已读取角色控制器与战斗模块','已设计主动、被动技能的通用接口','正在实现技能冷却与释放条件检查'].map((text,n)=>({at:Date.now()-(6-2*n)*60000,text})),
@@ -44,7 +46,7 @@ function Sample(){
 const sample=Sample()
 function projectName(project){
  const parts=project?.path?.split(/[\\/]/)
- return /^unity$/i.test(project?.name)&&parts?.length>2?parts.slice(-2).join('/'):project?.name
+ return /^unity$/i.test(project?.name)&&parts?.length>2?parts.slice(-2).join('/'):project?.name||parts?.at(-1)
 }
 function Sheet({title,onClose,children}){
  effect(()=>{const fn=e=>{if(e.key==='Escape')onClose()};window.addEventListener('keydown',fn);return()=>window.removeEventListener('keydown',fn)},[])
@@ -57,6 +59,7 @@ function Progress({t}){
  <div className="steps">{t.steps.map((s,i)=><div key={i} className={cls('step',s.status,busy(t)&&'active')}><i>{s.status==='completed'&&<Check size={12}/>}</i>{s.step}</div>)}</div></>:<div className="hint">{t.question?'请在下方回答问题，Agent 收到回复后会继续。':busy(t)?'等待 Agent 返回计划，可在下方查看工作记录。':'这项任务没有单独的步骤计划。'}</div>}</div>
 }
 function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,reviewDraft,editReview}){
+ const roles=React.useContext(ProjectRoles)
  const [copied,setCopied]=use(false),[proposing,propose]=use(false),[submitted,mark]=use(false)
  const finished=!sim&&t.status==='done'
  const [opened,remember]=use(false),[checked,observe]=use('')
@@ -126,9 +129,19 @@ function App(){
  const input=useRef(), main=useRef(), epoch=useRef(0), busyPoll=useRef(false), approval=useRef()
  const [managed,setManaged]=use('lead'),[globalMode,setGlobal]=use(false)
  const [agentDrafts,holdAgents]=use({}),[docDrafts,holdDocs]=use({}),[reviews,holdReviews]=use({})
- const data=demo?sample:live,role=ids.includes(page)?page:'lead'
+ const data=demo?sample:live,roles=catalogFor(builtin,data?.customAgents)
+ const ids=Object.keys(roles),role=ids.includes(page)?page:'lead'
+ const visible=ids.filter(id=>builtinIds.includes(id)||data?.agents?.[id])
+ const archived=ids.includes(page)&&!visible.includes(role)
  const currentPath=live?.path||'', global=!currentPath||globalMode
  const bucket=global?'global':currentPath
+ const roster=global?builtin:Object.fromEntries(visible.map(k=>[k,roles[k]]))
+ const editing=Object.hasOwn(roster,managed)?managed:'lead'
+ function applyRoster({agents,customAgents},next){
+   epoch.current++
+   setLive(old=>old?.path===currentPath?{...old,agents,customAgents}:old)
+   setManaged(next);allow(null)
+ }
  const drafts=agentDrafts[bucket]||{},docDraft=docDrafts[currentPath]||null
  const setDrafts=fn=>holdAgents(all=>({...all,[bucket]:typeof fn==='function'?fn(all[bucket]||{}):fn}))
  const setDocDraft=doc=>holdDocs(all=>({...all,[currentPath]:doc}))
@@ -293,7 +306,7 @@ function App(){
  const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
  const approvalKey=JSON.stringify([data.path,role,followId,settings?.revision,project?.git?.branch,fullAccess,write,team,planning,includeAudio,makeSound,!!runOptions.visual,draft])
  const openProject=()=>{if(!demo){toggle(false);show('project')}}
- const heading=({projects:'项目管理',knowledge:'项目知识库',inbox:'知识审核',rules:'开发规范'})[page]||(page==='agents'?'Agent 管理':page==='home'?'团队总览':page==='history'?'任务记录':page==='git'?'项目变更':'Unity '+roles[role][0]+' Agent')
+ const heading=({projects:'项目管理',knowledge:'项目知识库',workflows:'工作流模板',inbox:'知识审核',rules:'开发规范'})[page]||(page==='agents'?'Agent 管理':page==='home'?'团队总览':page==='history'?'任务记录':page==='git'?'项目变更':'Unity '+roles[role][0]+' Agent')
  const recent=tasks.filter(t=>!t.parent)
  function updateVerdict(verdict){
    setItem(prev=>prev?.id===focus?{...prev,verdict}:prev)
@@ -343,7 +356,7 @@ function App(){
    {eligible&&single&&<button className={cls('option',write&&'on')} onClick={()=>canWrite?allow(!write):openProject()} title={canWrite?'本次允许修改项目文件':project?.git?.reason||'请先连接 Unity 项目'}><FileCode2/>{write?'取消写入':canWrite?'允许写入':project?'查看写入条件':'连接项目'}</button>}
    </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||sending||savingParallel||!data.codex.available||!!data.issue||(write&&!canWrite)} onClick={()=>submit()}>{sending?'提交中':planning?'生成派发清单':'发送'}<ArrowUp size={16}/></button></div>
  </div>
- return <div className={cls('app',dark&&'dark',drawer&&'expanded')}>
+ return <ProjectRoles.Provider value={roles}><div className={cls('app',dark&&'dark',drawer&&'expanded')}>
  {drawer&&<div className="mask" onClick={()=>toggle(false)}/>}
  <aside>
   <div className="brand"><Logo/><strong>Agent 工作台<small>UNITY STUDIO · {version}</small></strong></div>
@@ -353,9 +366,10 @@ function App(){
    <button className={page==='home'?'current':''} onClick={()=>demo?simulate(false):go('home')}><LayoutGrid/>团队总览</button>
    <button className={page==='agents'?'current':''} onClick={()=>manage(managed)}><SlidersHorizontal/>Agent 管理</button>
    <div className="caption">Agent 团队</div>
-   {ids.map(k=><div className={'role-slot'+(page===k?' current':'')} key={k}><button onClick={()=>{if(demo&&k!=='code')setDemo(false);go(k)}}><Icon role={k} size={16}/>{roles[k][0]} Agent<Status dot value={statusOf(tasks.find(t=>t.role===k&&t.awaitingReply)||tasks.find(t=>t.role===k&&busy(t)))}/></button>
+   {visible.map(k=><div className={'role-slot'+(page===k?' current':'')} key={k}><button onClick={()=>{if(demo&&k!=='code')setDemo(false);go(k)}}><Icon role={k} size={16}/><span className="ca-label" title={roles[k][0]+' Agent'}>{roles[k][0]} Agent</span><Status dot value={statusOf(tasks.find(t=>t.role===k&&t.awaitingReply)||tasks.find(t=>t.role===k&&busy(t)))}/></button>
    <button className="icon" title={'编辑'+roles[k][0]+' Agent'} aria-label={'编辑'+roles[k][0]+' Agent'} onClick={()=>manage(k)}><Settings2/></button></div>)}
    <div className="caption">项目</div>
+   <button className={page==='workflows'?'current':''} onClick={()=>{setDemo(false);go('workflows')}}><Network/>工作流模板</button>
    <button className={page==='knowledge'||page==='inbox'?'current':''} onClick={()=>{setDemo(false);go('knowledge')}}><BookOpen/>项目知识库{!!data.candidateCount&&<b className="wf-badge" title="待审核">{data.candidateCount}</b>}{docDraft&&<i className="ws-unsaved"/>}</button>
    <button className={page==='rules'?'current':''} onClick={()=>{setDemo(false);go('rules')}}><ScrollText/>开发规范</button>
    <button className={page==='history'?'current':''} onClick={()=>{setDemo(false);go('history')}}><History/>任务记录</button>
@@ -368,7 +382,7 @@ function App(){
  <div className="workspace">
   <header><button className="icon menu" title="切换侧栏" onClick={()=>toggle(!drawer)}><PanelLeft/></button><div className="row crumb"><Layers3/>{heading}{ids.includes(page)&&<Status value={statusOf(detail||current)}/>}</div>
    <div className="tools">{demo?<button className="primary" onClick={()=>simulate(false)}>退出示例</button>:<>
-    {ids.includes(page)&&<button className="icon" title={'编辑当前 Agent'} onClick={()=>manage(role)}><Settings2/></button>}
+    {ids.includes(page)&&!archived&&<button className="icon" title={'编辑当前 Agent'} onClick={()=>manage(role)}><Settings2/></button>}
     <button className="connection" title={data.unity.detail} onClick={openProject}><i className={data.unity.matched?'green':''}/>Unity CLI {data.unity.matched?'已连接':data.unity.online&&!data.path&&data.unity.count?data.unity.count+' 个编辑器':data.unity.online?'待匹配':'未连接'}</button>
     <button className="icon" disabled={spinning} title="刷新连接和 Git 状态" onClick={refresh}><RefreshCw className={spinning?'spin':''}/></button></>}
     <button className="icon" title="切换主题" onClick={()=>theme(!dark)}>{dark?<Sun/>:<Moon/>}</button></div>
@@ -382,12 +396,13 @@ function App(){
    {!demo&&<PendingPlans plans={(data.pendingPlans||[]).filter(t=>t.id!==focus)} go={go}/>}
    {!demo&&<ChatInbox items={tasks.filter(t=>t.awaitingReply&&t.id!==focus)} roles={roles} go={go}/>}
    {page==='projects'?<Projects key={currentPath} data={data} openProject={openProject} update={setProject} go={go} manage={manage} hasDraft={!!docDraft}/>
+   :page==='workflows'?<Workflows key={currentPath} {...{data,Icon,go,openProject}}/>
    :page==='knowledge'||page==='rules'||page==='inbox'?<>
     <div className="ws-doc-tabs"><button aria-pressed={page==='knowledge'} onClick={()=>go('knowledge')}><BookOpen/>项目知识库</button>{currentPath&&<button aria-pressed={page==='inbox'} onClick={()=>go('inbox')}><CheckCheck/>待审核{data.candidateCount?' · '+data.candidateCount:''}</button>}<button aria-pressed={page==='rules'} onClick={()=>go('rules')}><ScrollText/>开发规范</button></div>
     {page==='inbox'?<InboxPage path={currentPath} key={currentPath} Sheet={Sheet} go={go} dirty={!!docDraft} apply={applyDocs} count={countInbox}/>:<Knowledge path={currentPath} projectName={shortName(currentPath)} kind={page} summary={data.context} openProject={openProject} Sheet={Sheet} draft={docDraft} setDraft={setDocDraft} onSaved={applyDocs}/>}
-   </>:page==='agents'?<Agents key={currentPath+'|'+bucket} path={currentPath} projectName={shortName(currentPath)} global={global} setGlobal={setGlobal}
-    role={managed} allRoles={roles} Icon={Icon} Sheet={Sheet} selectRole={setManaged} meta={global?data.templates:data.agents} apply={applyAgents} drafts={drafts} setDrafts={setDrafts} goRole={()=>go(managed,null,true)} online={data.unity.matched} openProject={openProject}/>:page==='home'?<>
-    <div className="between title ws-title"><div><h1>团队总览</h1><p>{shortName(currentPath)} <em/> {ids.length} 个 Agent <em/> {active.filter(t=>t.dispatchPhase!=='executing').length} 项运行中</p></div>
+   </>:page==='agents'?<Agents key={JSON.stringify([currentPath,bucket,visible])} items={data.customAgents||[]} applyRoster={applyRoster} path={currentPath} projectName={shortName(currentPath)} global={global} setGlobal={setGlobal}
+    role={editing} allRoles={roster} Icon={Icon} Sheet={Sheet} selectRole={setManaged} meta={global?data.templates:data.agents} apply={applyAgents} drafts={drafts} setDrafts={setDrafts} goRole={()=>go(editing,null,true)} online={data.unity.matched} openProject={openProject}/>:page==='home'?<>
+    <div className="between title ws-title"><div><h1>团队总览</h1><p>{shortName(currentPath)} <em/> {visible.length} 个 Agent <em/> {active.filter(t=>t.dispatchPhase!=='executing').length} 项运行中</p></div>
      <button className="outline" onClick={()=>go('projects')}><FolderCog/>项目管理</button></div>
     {currentPath?<ProjectLinks data={data} manage={manage} go={go} hasDraft={!!docDraft}/>:<button className="ws-connect" onClick={openProject}><FolderOpen/><span>连接项目</span><small>载入独立的 Agent 配置、资料与历史</small><ChevronRight/></button>}
     {warning&&<div className="notice am-risk parallel-warning" role="status"><TriangleAlert/>
@@ -396,10 +411,10 @@ function App(){
     </div>}
     <section className="hero"><div className="row"><Icon role="lead" size={21}/><h3>给主控 Agent 分配任务</h3></div>
      {Composer}
-     <div className="examples"><button onClick={()=>{text(roles.lead[4]);input.current?.focus()}}><Plus/>拆解技能系统</button><button onClick={()=>simulate(true)}><Play/>预览工作流程</button></div>
+     <div className="examples">{currentPath&&<button onClick={()=>go('workflows')}><Network/>从模板开始</button>}<button onClick={()=>{text(roles.lead[4]);input.current?.focus()}}><Plus/>拆解技能系统</button><button onClick={()=>simulate(true)}><Play/>预览工作流程</button></div>
     </section>
     <div className="between section-title"><h3>团队成员</h3><button className="link" onClick={()=>manage(managed)}><SlidersHorizontal/>Agent 管理<ChevronRight/></button></div>
-    <div className="grid">{ids.map(k=>{
+    <div className="grid">{visible.map(k=>{
       const last=tasks.find(t=>t.role===k&&busy(t))
       return <button key={k} className="card member" onClick={()=>go(k)}><div className="between"><Icon role={k}/><Status value={statusOf(last)}/></div><strong>{roles[k][0]} Agent <ArrowUpRight/></strong><small>{last?.prompt||roles[k][2]}</small></button>
     })}</div>
@@ -410,14 +425,15 @@ function App(){
     {project.git.files.length>0&&<pre>{project.git.files.join('\n')}</pre>}</section>:<div className="card empty"><FolderGit2/>连接 Unity 项目后可查看 Git 状态</div>}
     <div className="between section-title"><h3>允许写入的任务</h3></div><TaskList items={tasks.filter(t=>t.writable)}/>
    </>:<>
-    {reviewing?<PlanEditor key={detail.id} task={detail} data={data} draft={planDrafts[reviewKey]} edit={editPlan}
+    {reviewing?<PlanEditor Sheet={Sheet} key={detail.id} task={detail} data={data} draft={planDrafts[reviewKey]} edit={editPlan}
       refresh={refreshChat} parallel={{active,saving:savingParallel,change:changeParallel}} Icon={Icon}/>:detail?<Details key={detail.id} data={data} quote={quote} reviewDraft={reviews[reviewKey]} editReview={editReview} changed={updateVerdict} retry={retryTask} Sheet={Sheet} t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:role==='audio'?<SoundLab key={currentPath} path={currentPath} go={go}/>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
     <button className="suggest" onClick={()=>{text(roles[role][4]);input.current?.focus()}}>{roles[role][4]}<ArrowUpRight/></button>
     {role==='code'&&<button className="link" onClick={()=>simulate(true)}><MonitorPlay/>预览技能系统开发示例</button>}</div>}
     {!demo&&detail&&!detail.local&&<ChatHistory key={'history'+detail.id} task={detail} roleName={roles[role][0]} go={go}/>}
     {!demo&&coordinating&&<div className="card dp-confirm"><ParallelBar data={data} active={active} live
       saving={savingParallel} sending={sending} change={changeParallel}/><small>点击成员的「查看任务」可以回复问题、补充要求或停止单个任务。</small></div>}
-    {!demo&&!reviewing&&!coordinating&&detail?.status!=='queued'&&(!focus||detail)&&<div className="bottom">
+    {archived&&<div className="card ca-archived">此 Agent 已归档，历史任务仍可查阅。<button className="link" onClick={()=>manage('lead')}>前往管理</button></div>}
+    {!demo&&!archived&&!reviewing&&!coordinating&&detail?.status!=='queued'&&(!focus||detail)&&<div className="bottom">
       {role==='audio'&&detail&&<button className="link" onClick={()=>show('sound')}><AudioLines/>本机合成</button>}
       {settings&&<button className="am-current" onClick={()=>manage(role)}><Settings2/>{settings.model||'默认模型'} · {settings.skills} Skills · {settings.pipeline&&'Unity CLI · '}{settings.mcp.length} MCP · 配置为{accessNames[settings.access]}</button>}
       {busy(detail)?<LiveReply task={detail} roleName={roles[role][0]} drafts={replyDrafts} changeDraft={holdReply}
@@ -444,6 +460,6 @@ function App(){
   <div className="right"><button onClick={()=>show('')}>取消</button><button className="primary" onClick={()=>submit(true)}>确认执行</button></div>
  </Sheet>}
  {modal==='stop'&&detail&&<Sheet title="停止任务" onClose={()=>show('')}><p>{detail.dispatched?'只停止当前成员任务。依赖这项交付的任务将不再执行，已写入的文件不会回滚。':detail.team||detail.parent||detail.dispatch?.approvedAt?'主控与所有未完成的子任务将一起停止，已经写入的文件不会回滚。':'停止后会保留任务记录，不会自动回滚已经写入的文件。'}</p><div className="right"><button onClick={()=>show('')}>继续运行</button><button className="stop" onClick={stop}>停止任务</button></div></Sheet>}
- </div>
+ </div></ProjectRoles.Provider>
 }
 createRoot(document.getElementById('root')).render(<App/>)

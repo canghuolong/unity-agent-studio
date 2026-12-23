@@ -1,17 +1,19 @@
 import React,{useState as use} from 'react'
 import {ArrowUpRight,Check,ChevronRight,ClipboardList,GitFork,Plus,RefreshCw,Save,Send,TriangleAlert,X} from 'lucide-react'
-import {accessChoices,checkedTasks,nameOf,workers} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {accessChoices,checkedTasks,nameOf,workerIds} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 import {promptTargets,taskLimit} from '../plugins/unity-agent-studio/lib/parallel.mjs'
 import {rpc} from './bridge'
 import {prepareVisual} from './review'
+import {DependencyGraph,SaveWorkflow} from './workflows'
 import {ParallelBar} from './parallel'
 
 const accessNames={full:'完全权限',write:'项目写入',read:'只读项目',isolated:'独立目录'}
 const statusNames={running:'执行中',queued:'排队中',done:'已交付',failed:'执行失败',stopped:'已停止'}
 const decisions={pass:'建议通过',fail:'需修改',insufficient:'证据不足'}
 const accessLabel=(v,path)=>v==='read'&&!path?'独立目录':accessNames[v]
-const initial=(row,agents)=>{
-  const access=accessChoices(agents[row.role].access)[0]
+const initial=(row,agents,safe=false)=>{
+  const choices=accessChoices(agents[row.role]?.access)
+  const access=safe&&choices.includes('read')?'read':choices[0]
   return {task:'',criterion:'',dependsOn:[],access,...(row.role==='audio'&&{renderAudio:true}),...row}
 }
 function overlap(rows,data){
@@ -37,7 +39,7 @@ export function PendingPlans({plans,go}){
 
 function Assignment({row,others,agents,project,path,patch,remove,Icon}){
   const {role,task,access,criterion,dependsOn}=row
-  const name=nameOf(role),profile=agents[role]
+  const name=nameOf(role),profile=agents[role]||{model:'已归档',revision:'—',access:'read'}
   const choices=accessChoices(profile.access)
   return <section className="dp-assignment">
     <div className="dp-row">
@@ -50,7 +52,7 @@ function Assignment({row,others,agents,project,path,patch,remove,Icon}){
       <button className="icon" title={'移除'+name} aria-label={'移除'+name} onClick={remove}><X/></button>
     </div>
     <div className="dp-fields">
-      <label>任务内容<textarea rows={2} placeholder="明确交付物和涉及的文件" aria-label={name+'任务内容'} value={task} maxLength={2000} onChange={e=>patch({task:e.target.value})}/></label>
+      <label>任务内容<textarea id={'assignment-'+role} rows={2} placeholder="明确交付物和涉及的文件" aria-label={name+'任务内容'} value={task} maxLength={2000} onChange={e=>patch({task:e.target.value})}/></label>
       <label>验收标准<input placeholder="一条可核验的标准" aria-label={name+'验收标准'} value={criterion} maxLength={160} onChange={e=>patch({criterion:e.target.value})}/></label>
     </div>
     <div className="dp-deps">
@@ -63,7 +65,7 @@ function Assignment({row,others,agents,project,path,patch,remove,Icon}){
   </section>
 }
 
-export function PlanEditor({task,data,draft,edit,refresh,parallel,Icon}){
+export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
   const {dispatch}=task
   const {agents,project,path}=data
   const [working,lock]=use(''),[error,fail]=use(''),[saved,mark]=use(false),[cancel,confirmCancel]=use(false)
@@ -71,19 +73,19 @@ export function PlanEditor({task,data,draft,edit,refresh,parallel,Icon}){
   // read-only assignment into a full access assignment.
   const current={agents,branch:project?.git?.branch,token:data.context?.token}
   const [checked,keep]=use(()=>draft?.checked||current)
-  const rows=draft?.rows||dispatch.tasks.map(row=>initial(row,checked.agents))
+  const rows=draft?.rows||dispatch.tasks.map(row=>initial(row,checked.agents,!!dispatch.workflow))
   const outdated=current.branch!==checked.branch||current.token!==checked.token||
-    ['lead',...rows.map(row=>row.role)].some(role=>agents[role].revision!==checked.agents[role].revision)
+    ['lead',...rows.map(row=>row.role)].some(role=>agents[role]?.revision!==checked.agents[role]?.revision)
   function recheck(){
     const updated=rows.map(row=>{
-      const choices=accessChoices(agents[row.role].access)
+      const choices=accessChoices(agents[row.role]?.access)
       return choices.includes(row.access)?row:{...row,access:choices.includes('read')?'read':'isolated'}
     })
     keep(current)
     edit({version:dispatch.version,rows:updated,checked:current})
     mark(false);fail('')
   }
-  const missing=workers.filter(role=>!rows.some(r=>r.role===role))
+  const missing=workerIds(agents).filter(role=>!rows.some(r=>r.role===role))
   const stale=draft&&draft.version!==dispatch.version
   const conflict=overlap(rows,data)
   const full=rows.some(r=>r.access==='full')
@@ -120,12 +122,14 @@ export function PlanEditor({task,data,draft,edit,refresh,parallel,Icon}){
       <ParallelBar data={data} {...parallel} live sending={!!working}/>
       <small>最多 {taskLimit} 个角色并行。未勾选前置任务即可独立执行。普通写入独占工作区。{!data.parallelFullAccess&&'完全权限任务将依次执行。'}</small>
     </section>
+    <DependencyGraph rows={rows} Icon={Icon} select={role=>document.getElementById('assignment-'+role)?.focus()}
+      tools={<SaveWorkflow task={task} rows={rows} Sheet={Sheet} disabled={!!working||!!problem||!!stale}/>}/>
     <fieldset disabled={!!working||stale} className="card dp-editor">
       {rows.map(row=><Assignment key={row.role} {...{row,agents,project,path,Icon}} others={rows.filter(r=>r!==row)}
         patch={fields=>change(rows.map(r=>r===row?{...r,...fields}:r))}
         remove={()=>change(rows.filter(r=>r!==row).map(r=>({...r,dependsOn:r.dependsOn.filter(k=>k!==row.role)})))}/>)}
-      {!!missing.length&&<div className="dp-add"><small>添加角色</small>{missing.map(role=>
-        <button className="option" key={role} aria-label={'添加'+nameOf(role)} onClick={()=>change([...rows,initial({role},agents)])}><Plus/>{nameOf(role)}</button>)}</div>}
+      {!!missing.length&&rows.length<6&&<div className="dp-add"><small>添加角色</small>{missing.map(role=>
+        <button className="option" key={role} aria-label={'添加'+nameOf(role)} onClick={()=>change([...rows,initial({role},agents,!!dispatch.workflow)])}><Plus/>{nameOf(role)}</button>)}</div>}
     </fieldset>
     <section className="card dp-confirm">
       <div className="dp-row"><strong>{rows.length} 个任务 · 主控只读汇总</strong><small>预计再调用 Codex {rows.length+1} 次</small></div>
@@ -246,6 +250,7 @@ export function DispatchProgress({task,all,go,Icon,data,Sheet}){
     {task.dispatch.recheckOf&&<div className="dp-row"><small>本次仅重新汇总，成员未重新执行。</small>
       <button className="link" onClick={()=>go('lead',task.dispatch.recheckOf)}>查看原汇总<ArrowUpRight/></button></div>}
     {recheck&&<Recheck {...{task,data,Sheet,go}} close={()=>open(false)}/>}
+    <DependencyGraph rows={tasks} Icon={Icon} go={go} all={all} tools={data&&<SaveWorkflow task={task} rows={tasks} Sheet={Sheet}/>}/>
     <DeliveryManifest task={task}/>
     {task.dispatch.conclusion&&<div className="dp-summary">{task.dispatch.conclusion}</div>}
     {tasks.map(row=>{

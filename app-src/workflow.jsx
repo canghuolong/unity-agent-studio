@@ -3,17 +3,20 @@ import {BookOpen,ClipboardCheck,Lightbulb,ChevronRight,Inbox,Check,X,ShieldCheck
 import {rpc} from './bridge'
 import {prepareVisual,SourceLink} from './review'
 
+import {ProjectRoles} from './custom-agents'
+import {nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 const roleNames={lead:'主控',design:'策划',code:'程序',art:'美术',audio:'音效',test:'测试',review:'审查'}
 const roleKeys=Object.keys(roleNames)
 export function RoleScope({value=[],change}){
+  const ids=[...new Set([...Object.keys(React.useContext(ProjectRoles)),...value])]
   function toggle(key){
     const selected=value.includes(key)?value.filter(k=>k!==key):[...value,key]
-    change(selected.length===roleKeys.length?[]:selected)
+    change(selected.length===ids.length?[]:selected)
   }
   return <div className="wf-scope" role="group" aria-label="适用角色">
     <strong>适用角色</strong>
     <button className="wf-choice" aria-pressed={!value.length} onClick={()=>change([])}>全部</button>
-    {roleKeys.map(k=><button className="wf-choice" aria-pressed={value.includes(k)} key={k} onClick={()=>toggle(k)}>{roleNames[k]}</button>)}
+    {ids.map(k=><button className="wf-choice" aria-pressed={value.includes(k)} key={k} onClick={()=>toggle(k)}>{nameOf(k)}</button>)}
   </div>
 }
 export function TaskSetup({data,role,planning,following,team,includeAudio,options,apply,close,Sheet}){
@@ -112,7 +115,7 @@ export function Propose({t,Sheet,close,finish}){
   }
   return <Sheet title="提为知识候选" onClose={close}>
     <div className="wf-form">
-      <p>来源任务 · {roleNames[t.role]} · {t.prompt.slice(0,90)}</p>
+      <p>来源任务 · {nameOf(t.role)} · {t.prompt.slice(0,90)}</p>
       <label>候选标题<input value={title} maxLength={80} onChange={e=>name(e.target.value)}/></label>
       <label>候选正文<textarea value={body} maxLength={4000} rows={4} onChange={e=>content(e.target.value)} placeholder="写出可以在后续任务中复用的规则或经验"/></label>
       <label>提议证据<textarea value={evidence} maxLength={1200} rows={2} onChange={e=>note(e.target.value)} placeholder="填写依据、复现步骤或验证结果"/></label>
@@ -135,7 +138,7 @@ function Decision({item,doc,dirty,go,done,Sheet}){
   }
   const approve=decision==='approve'
   return <div className="wf-form card wf-decision">
-    <div className="between"><span><Lightbulb/> {roleNames[item.role]} · {new Date(item.created).toLocaleString('zh-CN')}</span>
+    <div className="between"><span><Lightbulb/> {nameOf(item.role)} · {new Date(item.created).toLocaleString('zh-CN')}</span>
       <button className="link" onClick={()=>go(item.role,item.taskId)}>来源任务<ChevronRight/></button></div>
     <label>候选标题<input value={title} maxLength={80} onChange={e=>name(e.target.value)}/></label>
     <label>候选正文<textarea rows="4" value={body} maxLength={4000} onChange={e=>content(e.target.value)}/></label>
@@ -150,7 +153,7 @@ function Decision({item,doc,dirty,go,done,Sheet}){
     {decision&&<Sheet title={approve?'确认批准知识':'驳回候选'} onClose={()=>show('')}>
       <p>「{title}」</p>
       {approve?<><p>将正文、来源任务和提议证据保存到{doc.sourceFile?'开发版副本':'项目知识库'}。新任务按所选角色加载正文。</p>
-        <p>{roles.length?roles.map(k=>roleNames[k]).join('、'):'全部角色'} · {doc.file}</p></>:<p>驳回后只保留审核记录，不会启用此候选。</p>}
+        <p>{roles.length?roles.map(k=>nameOf(k)).join('、'):'全部角色'} · {doc.file}</p></>:<p>驳回后只保留审核记录，不会启用此候选。</p>}
       <div className="right"><button disabled={busy} onClick={()=>show('')}>取消</button>
         <button className="primary" disabled={busy} onClick={decide}>{approve?'确认启用':'确认驳回'}</button></div>
     </Sheet>}
@@ -175,7 +178,7 @@ export function InboxPage({path,go,dirty,Sheet,apply,count}){
     {error&&<p role="alert" className="notice warning">{error}</p>}
     {current?<div className="wf-inbox">
       <div className="card wf-queue">{pending.map(item=><button key={item.id} aria-pressed={item.id===current.id}
-        onClick={()=>select(item.id)}><strong>{item.title}</strong><small>{roleNames[item.role]} · {new Date(item.created).toLocaleDateString('zh-CN')}</small></button>)}</div>
+        onClick={()=>select(item.id)}><strong>{item.title}</strong><small>{nameOf(item.role)} · {new Date(item.created).toLocaleDateString('zh-CN')}</small></button>)}</div>
       <Decision key={current.id} item={{...current,path}} doc={store.doc} Sheet={Sheet} dirty={dirty} go={go} done={doc=>{
         if(doc)apply(doc)
         report(doc?'已批准并启用，新任务将按角色读取。':'已驳回，知识库未更改。')
@@ -185,7 +188,7 @@ export function InboxPage({path,go,dirty,Sheet,apply,count}){
     {!!past.length&&<section className="card wf-history"><h3>最近审核</h3>{past.map(row=>
       <button key={row.id} onClick={()=>go(row.role,row.taskId)} title="查看来源任务">
         <span>{row.status==='approved'?'已批准':'已驳回'}</span><strong>{row.title}</strong>
-        <small>{row.note||roleNames[row.role]} · {new Date(row.reviewed).toLocaleDateString('zh-CN')}</small><ChevronRight/></button>
+        <small>{row.note||nameOf(row.role)} · {new Date(row.reviewed).toLocaleDateString('zh-CN')}</small><ChevronRight/></button>
     )}</section>}
   </>
 }

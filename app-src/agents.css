@@ -135,3 +135,17 @@
 @media(max-width:650px){.am-roles{gap:5px}.am-roles button{padding:7px 0;flex-direction:column;gap:3px;font-size:12px}.am-tabs{justify-content:space-between;gap:0}.am-tabs button{font-size:12px;gap:4px}.am-tabs svg{display:none}.am-footer .row{gap:5px}.am-footer .primary{padding:7px 10px}.am-body{padding-top:14px}.am-pair{grid-template-columns:1.15fr 1fr;gap:10px}.am-who small,.am-who .link{display:none}.am-who h2{font-size:15px}.am-pane{--pad:14px}.am-who{padding:13px var(--pad) 7px}.am-top p{font-size:11px}.am-top .outline{font-size:12px;padding:6px 8px;gap:5px}.am-who .avatar{width:31px;height:31px}.am-footer{padding-block:10px}.am-note{font-size:11px}.am-body textarea{font-size:13px}}
 @media(max-width:480px){.am-pane{--pad:12px}.am-top p{max-width:190px}.am-top .outline svg{width:14px;height:14px}.am-filter{gap:5px}.am-body textarea{min-height:134px}.am-footer .between .row small{display:none}.am-footer .row{gap:1px}.am-footer .primary{gap:4px;padding:6px 9px}.am-pair select{padding:8px 5px;font-size:12px}.am-tabs button b{font-size:10px;min-width:12px;background:none}.am-check{padding:9px 6px}.am-tabs button{gap:2px}.am-check.mode{padding:10px}.am-list{max-height:265px}.am-roles .avatar{height:21px;width:21px}.am-footer .notice{flex-wrap:wrap}.am-filter button{padding:7px 6px}.am-clone{padding:6px}.am-raw{font-size:12px}}
 @media(max-width:360px){.am-pair{grid-template-columns:1fr}.am-footer .am-reset svg,.am-tabs button b{display:none}.am-roles{gap:3px}.am-top p{font-size:10px}.am-body{padding-inline:10px}.am-pane{--pad:10px}.am-filter input{font-size:12px}}
+
+.ca-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px}
+.ca-actions>.outline{padding:6px 11px;font-size:13px}
+.ca-actions svg{width:15px;height:15px}
+.ca-form,.ca-form label{display:grid;gap:12px;min-width:0}
+.ca-form label{font-weight:600;gap:7px}
+.ca-form label>input,.ca-form label>select{border:1px solid var(--line);background:var(--bg);border-radius:9px;padding:10px;display:block;width:100%;font-weight:400;min-width:0}
+.ca-form p{line-height:1.75}
+.role-slot>button:first-child,.am-roles button{min-width:0}
+.role-slot .ca-label,.am-roles .ca-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.am-scope:has(.ca-actions){flex-wrap:wrap;gap:8px}
+.am-roles:has(:nth-child(8)){grid-template-columns:repeat(auto-fit,minmax(min(106px,100%),1fr))}
+.am-roles button .avatar,.role-slot .avatar{flex-shrink:0}
+.ca-archived{margin-top:12px;padding:16px}

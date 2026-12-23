@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { proposalTool, validInput } from './studio-tools.mjs'
 
+import {customName} from './role-id.mjs'
 export const roleIds=['lead','design','code','art','audio','test','review']
-const roleOK=role=>roleIds.includes(role)
+const roleOK=role=>roleIds.includes(role)||!!customName(role)
 export function scopeOf(values) {
   if(values===undefined)return {}
   if(!Array.isArray(values)||!values.every(roleOK)||new Set(values).size!==values.length)

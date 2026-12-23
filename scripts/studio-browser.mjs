@@ -28,7 +28,11 @@ export async function browserStudio(t,w,fn){
       external.push(url.origin)
       return route.abort()
     })
-    const shot=async(name,el=page)=>{if(process.env.STUDIO_TEST_SHOTS)await el.screenshot({path:join(process.env.STUDIO_TEST_SHOTS,name+'.png')})}
+    const shot=async(name,el=page)=>{
+      if(!process.env.STUDIO_TEST_SHOTS)return
+      await page.mouse.move(1,1)
+      await el.screenshot({animations:'disabled',path:join(process.env.STUDIO_TEST_SHOTS,name+'.png')})
+    }
     const button=(name,root=page)=>root.getByRole('button',{name,exact:true})
     await page.goto(await client.getUrl())
     await page.locator('.brand').waitFor()

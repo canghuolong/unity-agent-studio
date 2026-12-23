@@ -71,10 +71,6 @@ function bind(config, catalog) {
 function seedProject(db, project, initial) {
   db.exec('SAVEPOINT seed_project_roles')
   try {
-    db.exec(`CREATE TABLE IF NOT EXISTS project_role_profiles(
-      project TEXT NOT NULL, role TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0),
-      body TEXT, PRIMARY KEY(project,role)
-    )`)
     const known = new Set(db.prepare('SELECT role FROM project_role_profiles WHERE project=?')
       .all(project).map(row => row.role))
     const missing = [...initial].filter(([role]) => !known.has(role))
@@ -101,6 +97,10 @@ export function createProfiles(db, roles, path = '') {
   })]))
   db.exec(`CREATE TABLE IF NOT EXISTS role_profiles(
     role TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision > 0), body TEXT
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS project_role_profiles(
+    project TEXT NOT NULL, role TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision >= 0),
+    body TEXT, PRIMARY KEY(project,role)
   )`)
   if (path) seedProject(db, path, initial)
   const table = path ? 'project_role_profiles' : 'role_profiles'
@@ -145,6 +145,7 @@ export function createProfiles(db, roles, path = '') {
     return { ...normalize(value ?? initial.get(role)), revision: revision + 1 }
   }
   return {
+    has: role => initial.has(role),
     all: () => Object.fromEntries(ids.map(role => [role, get(role)])),
     defaults: () => Object.fromEntries(ids.map(role => [role, get(role, true)])),
     save(role, config, revision, catalog) {

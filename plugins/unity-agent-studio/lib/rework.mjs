@@ -91,7 +91,7 @@ export function createVersions(db,detail){
     // Retained rows are finished inputs and need no new capability grants.
     const graph=rows.map(r=>r.action==='keep'?{role:r.role,task:r.task,criterion:r.criterion,dependsOn:[]}:
       {role:r.role,task:r.task,criterion:r.criterion,dependsOn:r.dependsOn})
-    checkedTasks(graph)
+    checkedTasks(graph,undefined,original.map(row=>row.role))
     const fresh=rows.filter(r=>workers.has(r.role)).map(r=>({
       role:r.role,task:r.task,criterion:r.criterion,dependsOn:r.dependsOn.filter(k=>workers.has(k)),access:r.access,
       ...(r.role==='audio'&&{renderAudio:r.renderAudio})

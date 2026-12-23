@@ -61,7 +61,7 @@ function ReworkForm({task,data,history,go,draft}){
   const [approved]=useState(()=>grant(data))
   const [rows,edit]=useState(()=>task.dispatch.tasks.map((row,i)=>{
     const item=draft?.items?.[i],suggest=item?.status&&item.status!=='pass'
-    const action=row.status==='done'&&!suggest?'keep':row.role==='test'?'retest':'revise'
+    const action=row.status==='done'&&(!suggest||!data.agents[row.role])?'keep':row.role==='test'?'retest':'revise'
     const access=data.agents[row.role]?.access
     return {role:row.role,action,sourceId:row.id,access:access==='write'?'read':access,feedback:suggest?item.evidence||'':'',
       ...(row.role==='audio'&&{renderAudio:true,clipIndex:''})}
@@ -98,19 +98,20 @@ function ReworkForm({task,data,history,go,draft}){
           <select className="wf-select" aria-label={title+'处理方式'} value={r.action}
             onChange={e=>patch(role,{action:e.target.value})}>
             <option value="keep" disabled={!selectedSource}>保留交付</option>
-            <option value="revise">要求修改</option>
-            <option value="retest">修改后复验</option>
+            <option value="revise" disabled={!data.agents[role]}>要求修改</option>
+            <option value="retest" disabled={!data.agents[role]}>修改后复验</option>
           </select>
-          {sources.length>1&&<select className="wf-select" aria-label={title+'交付来源'} value={r.sourceId}
+          {(sources.length>1||sources.length===1&&sources[0][0]!==row.id)&&<select className="wf-select" aria-label={title+'交付来源'} value={r.sourceId}
             onChange={e=>patch(role,{sourceId:e.target.value,clipIndex:''})}>
             {!sources.some(([id])=>id===row.id)&&<option value={row.id}>本轮未交付</option>}
             {sources.map(([id,v])=><option key={id} value={id}>第 {v.edition} 版 · {id.slice(0,6)}</option>)}
           </select>}
           {r.action!=='keep'&&<select className="wf-select" aria-label={title+'本轮权限'} value={r.access} onChange={e=>patch(role,{access:e.target.value})}>
-            {accessChoices(data.agents[role].access).map(k=><option key={k} value={k}>{!task.path&&k==='read'?'独立目录':labels[k]}</option>)}
+            {accessChoices(data.agents[role]?.access).map(k=><option key={k} value={k}>{!task.path&&k==='read'?'独立目录':labels[k]}</option>)}
           </select>}
         </div>
         <p>{row.criterion}</p>
+        {!data.agents[role]&&<p className="warning">已归档。返工或复验前请先在 Agent 管理中恢复此角色。</p>}
         {r.action!=='keep'&&<>
           {role==='audio'&&<div className="rw-line">
             <select className="wf-select" aria-label="基于音效版本" value={r.clipIndex} onChange={e=>patch(role,{clipIndex:e.target.value})}>
@@ -129,7 +130,7 @@ function ReworkForm({task,data,history,go,draft}){
     {(error||stale)&&<p role="alert" className="warning">{stale?'项目资料、权限或并行设置已变更，请关闭后重新核对。':error}</p>}
     <div className="rw-line">
       <small>保留 {rows.length-selected.length} 项 · 重跑 {selected.length} 项 · 主控汇总 1 次</small>
-      <button className="primary" disabled={busy||stale||(!selected.length&&!recombine)||selected.some(r=>!r.feedback.trim())}
+      <button className="primary" disabled={busy||stale||(!selected.length&&!recombine)||selected.some(r=>!r.feedback.trim()||!data.agents[r.role])}
         onClick={submit}><Send/>{busy?'正在派发…':!selected.length&&recombine?'汇总所选版本':'一键返工'}</button>
     </div>
   </div>

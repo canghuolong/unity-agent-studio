@@ -43,7 +43,8 @@ function SkillGroup({project,skills,chosen,query,only,isolated,toggle}){
  </section>
 }
 
-export function Agents({role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,setDrafts,goRole,online,openProject,path='',projectName,global,setGlobal}){
+import {Roster} from './custom-agents'
+export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,setDrafts,goRole,online,openProject,path='',projectName,global,setGlobal}){
  const template=!path||!!global
  const target={path,scope:template?'global':'project'}
  const title=template?'全局模板':projectName||path
@@ -114,7 +115,7 @@ export function Agents({role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,se
    if(sample.access==='isolated'&&(sample.pipeline||sample.mcp.length))throw Error('独立目录不能启用项目工具')
    fields(sample);show('');report(legacy?'已将旧版 Unity 连接替换为 Unity CLI，请检查后保存':'配置已填入草稿，请检查后保存')
  }
- const roleBar=<div className="am-roles" aria-label="切换要编辑的角色">{ids.map(k=><button key={k} disabled={saving} aria-pressed={role===k} onClick={()=>open(k)}><Icon role={k}/>{allRoles[k][0]}{drafts[k]&&!same(drafts[k],data?.profiles[k])&&<i/>}</button>)}</div>
+ const roleBar=<div className="am-roles" aria-label="切换要编辑的角色">{ids.map(k=><button key={k} disabled={saving} aria-pressed={role===k} onClick={()=>open(k)}><Icon role={k}/><span className="ca-label" title={allRoles[k][0]}>{allRoles[k][0]}</span>{drafts[k]&&!same(drafts[k],data?.profiles[k])&&<i/>}</button>)}</div>
  const locked=wait||saving
  const top=<div className="am-heading" ref={panel}>
    <div className="between title am-top"><div><h1>Agent 管理</h1><p title={template?undefined:path}>{template?effect:title+' · '+effect}</p></div><button className="outline" disabled={locked} onClick={()=>refresh(true)} title={template?'刷新本机模型、技能和服务':'重新扫描项目技能并刷新本机模型、技能和服务'}><RefreshCw className={wait?'spin':''}/>刷新列表</button></div>
@@ -123,7 +124,8 @@ export function Agents({role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,se
      <button disabled={locked} aria-pressed={!template} onClick={()=>path?setGlobal(false):openProject()} title={path||'连接项目后可编辑项目配置'}><FolderOpen/>项目配置</button>
      <button disabled={locked} aria-pressed={!!template} onClick={()=>setGlobal(true)}><Layers3/>全局模板</button>
     </div>
-    {!template?<button className="link" title={'将全局模板填入本项目的'+name+' Agent 草稿'} disabled={!current||locked||stale} onClick={()=>dirty?show('template'):loadTemplate()}><Import/>载入全局模板</button>
+    {!template&&<Roster {...{path,role,allRoles,items,Sheet,dirty}} disabled={locked} apply={applyRoster}/>}
+    {!template&&data?.templates[role]?<button className="link" title={'将全局模板填入本项目的'+name+' Agent 草稿'} disabled={!current||locked||stale} onClick={()=>dirty?show('template'):loadTemplate()}><Import/>载入全局模板</button>
      :!path&&<button className="link" onClick={openProject}>连接项目<ChevronRight/></button>}
    </div>
  </div>
