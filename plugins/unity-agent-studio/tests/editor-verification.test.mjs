@@ -150,3 +150,29 @@ test('only an explicit, current verification can attach proof; a stale edit, can
   w.restart()
   assert.equal((await get()).files[0].editor.version,'6000.3.27f1')
 })
+
+test('independent runs with the same counts preserve their identity and filter in exported XML',async()=>{
+  const run=await check('editmode',tests({}),{filter:'Crystal&A'})
+  assert.equal(run.proof.filter,'Crystal&A')
+  const xml=Buffer.from(run.attachment.base64,'base64').toString('utf8')
+  assert.match(xml,/89b188cd1234/)
+  assert.match(xml,/Crystal&amp;A/)
+})
+
+test('the status of a running editor job can be recovered after reopening the same acceptance',async t=>{
+  let finish
+  const w=workspace(t,{verifyEditor:()=>new Promise(resolve=>{
+    finish=()=>resolve({proof:{mode:'capture',version:'6000.3.27f1',frame:42,at:Date.now()},attachment:{kind:'image',base64:png}})
+  })})
+  await w.open(w.a)
+  const task=await w.run({}),other=await w.run({role:'code'})
+  const p={path:w.a,id:task.id}
+  const job=await w.send('editor.verify',{...p,mode:'capture',version:0,confirmed:true})
+  const record=await w.send('acceptance.get',p)
+  assert.equal((await w.send('acceptance.get',{...p,id:other.id})).editorJob,undefined)
+  finish()
+  assert.equal((await poll(w,task.id,job.jobId)).status,'done')
+  assert.equal(record.editorJob?.jobId,job.jobId)
+  assert.equal(record.editorJob?.mode,'capture')
+  assert.equal((await w.send('acceptance.get',p)).editorJob,undefined)
+})

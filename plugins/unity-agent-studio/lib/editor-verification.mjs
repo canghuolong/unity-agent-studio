@@ -1,8 +1,8 @@
 import {execFile} from 'node:child_process'
-import {dirname,relative} from 'node:path'
+import {dirname} from 'node:path'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {resolveUnity} from './platform.mjs'
-import {identifyEditor} from './project.mjs'
+import {identifyEditor,sameEditorPath} from './project.mjs'
 import {parseAttachment} from './evidence.mjs'
 
 const modes=['capture','playCapture','editmode','playmode']
@@ -38,7 +38,7 @@ function command({path,pid},group,verb,args,signal){
     })
   })
 }
-function report(run,mode){
+function report(run,mode,filter){
   const counts=run.summary,fields=['total','passed','failed','skipped','inconclusive']
   if(!counts||!fields.every(k=>Number.isSafeInteger(counts[k])&&counts[k]>=0&&counts[k]<1e9)||
      counts.total!==fields.slice(1).reduce((n,k)=>n+counts[k],0)||
@@ -49,10 +49,10 @@ function report(run,mode){
   const failures=results.filter(r=>r.status!=='Passed').slice(0,6).map(r=>({
     name:String(r.fullName||'未命名用例').slice(0,220),status:String(r.status).slice(0,32),message:String(r.message||'').slice(0,480)
   }))
-  const open='<test-run name="Unity '+mode+'" result="'+(passed?'Passed':'Failed')+'" '+fields.map(k=>k+'="'+counts[k]+'"').join(' ')+'>'
+  const open='<test-run id="'+xml(run.id)+'" name="Unity '+mode+'" filter="'+xml(filter)+'" result="'+(passed?'Passed':'Failed')+'" '+fields.map(k=>k+'="'+counts[k]+'"').join(' ')+'>'
   const details=failures.map(r=>'<test-case fullname="'+xml(r.name)+'" result="'+xml(r.status)+'"><failure><message>'+xml(r.message)+'</message></failure></test-case>')
   const base64=Buffer.from([open,...details,'</test-run>'].join('\n')).toString('base64')
-  return {attachment:{kind:'nunit',base64},proof:{runId:run.id,failures,passed,reported:results.length}}
+  return {attachment:{kind:'nunit',base64},proof:{runId:run.id,filter,failures,passed,reported:results.length}}
 }
 
 export async function verifyEditor({path,mode,filter='',signal:cancel},services={}){
@@ -66,7 +66,7 @@ export async function verifyEditor({path,mode,filter='',signal:cancel},services=
   const wait=services.wait||((ms,token=signal)=>sleep(ms,undefined,{signal:token}))
   async function inspect(token=signal){
     const state=await ask('editor','status',[],token)
-    if(!state||state.role!=='main'||typeof state.projectPath!=='string'||relative(path,state.projectPath)!==''||
+    if(!state||state.role!=='main'||typeof state.projectPath!=='string'||!sameEditorPath(path,state.projectPath)||
       hit.version&&state.unityVersion!==hit.version)throw Error('项目或编辑器已变化，请重新连接匹配实例')
     return state
   }
@@ -137,7 +137,7 @@ export async function verifyEditor({path,mode,filter='',signal:cancel},services=
     if(['running','queued','pending'].includes(status.status))continue
     if(status.status!=='completed')throw Error('测试被中断或未完成，请检查 Unity 控制台')
     await inspect()
-    return outcome(report(status,mode))
+    return outcome(report(status,mode,filter.trim()))
   }
   throw Error('等待 Unity 测试结果超时')
 }

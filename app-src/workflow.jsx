@@ -3,6 +3,7 @@ import {BookOpen,ClipboardCheck,Lightbulb,ChevronRight,Inbox,Check,X,ShieldCheck
 import {rpc} from './bridge'
 import {prepareVisual,SourceLink} from './review'
 
+import {MemoryPicker} from './memory'
 import {ProjectRoles} from './custom-agents'
 import {nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 const roleNames={lead:'主控',design:'策划',code:'程序',art:'美术',audio:'音效',test:'测试',review:'审查'}
@@ -19,7 +20,7 @@ export function RoleScope({value=[],change}){
     {ids.map(k=><button className="wf-choice" aria-pressed={value.includes(k)} key={k} onClick={()=>toggle(k)}>{nameOf(k)}</button>)}
   </div>
 }
-export function TaskSetup({data,role,planning,following,team,includeAudio,options,apply,close,Sheet}){
+export function TaskSetup({prompt,data,role,planning,following,team,includeAudio,options,apply,close,Sheet}){
   const [value,set]=useState(options), [doc,load]=useState(),[err,fail]=useState(''),[query,search]=useState('')
   const [reading,wait]=useState(false),[pictureError,invalidImage]=useState('')
   const visualRole=role==='art'||role==='review'
@@ -92,6 +93,7 @@ export function TaskSetup({data,role,planning,following,team,includeAudio,option
         </div>
         <p>所选知识按角色范围分发，开发规范仍会带入。团队成员会共享阶段结论。</p>
         <label className="wf-tick"><input type="checkbox" disabled={!ids.length} checked={!!value.verifyEntries&&!!ids.length} onChange={e=>edit({verifyEntries:e.target.checked})}/>按知识条目逐条验收</label>
+        <MemoryPicker {...{data,role,team,paired,prompt}} checked={value.useMemory??!!data.memorySettings?.recall} change={useMemory=>edit({useMemory})}/>
         {!planning&&<><label className="wf-tick"><input type="checkbox" checked={!!value.learn} onChange={e=>edit({learn:e.target.checked})}/>允许 Agent 提出知识候选</label>
         <small>候选留在本机，只有你审核批准后才会写入知识库。</small></>}
       </>:<p>独立目录不加载项目资料。</p>}
@@ -99,7 +101,7 @@ export function TaskSetup({data,role,planning,following,team,includeAudio,option
       <div className="right"><button onClick={close}>取消</button>
         <button className="primary" disabled={invalid||reading||(attached&&!doc)||(paired&&!canPair)}
           onClick={()=>apply({lines:criteria.join('\n'),criteria,...(value.visual&&{visual:value.visual,independent:paired}),...(attached&&{
-            contextToken:doc.token,contextRevision:doc.revision,
+            contextToken:doc.token,contextRevision:doc.revision,useMemory:paired?false:value.useMemory,
             knowledgeIds:following||value.knowledgeIds?ids:undefined,learn:!!value.learn,verifyEntries:!!ids.length&&!!value.verifyEntries
           })})}>应用本次设置</button></div>
     </div>
@@ -159,8 +161,8 @@ function Decision({item,doc,dirty,go,done,Sheet}){
     </Sheet>}
   </div>
 }
-export function InboxPage({path,go,dirty,Sheet,apply,count}){
-  const [store,set]=useState(null),[error,fail]=useState(''),[notice,report]=useState(''),[id,select]=useState('')
+export function InboxPage({initialId,path,go,dirty,Sheet,apply,count}){
+  const [store,set]=useState(null),[error,fail]=useState(''),[notice,report]=useState(''),[id,select]=useState(initialId||'')
   async function refresh(){
     try{
       const [doc,{items}]=await Promise.all([rpc('context.get',{path}),rpc('context.candidates',{path})])

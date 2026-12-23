@@ -13,7 +13,14 @@ export function EditorVerification({task,record,disabled,share,refresh,unity}){
   const [mode,choose]=useState('capture'),[filter,edit]=useState(''),[job,setJob]=useState('')
   const [note,show]=useState(''),[error,fail]=useState(''),[starting,start]=useState(false)
   const args={id:task.id,path:task.path}
-  const reload=useRef(refresh)
+  const panel=useRef(),reload=useRef(refresh)
+  useEffect(()=>{
+    const pending=record.editorJob
+    if(pending){
+      choose(pending.mode);edit(pending.filter);setJob(pending.jobId)
+      if(panel.current)panel.current.open=true
+    }
+  },[record.editorJob?.jobId])
   reload.current=refresh
   const testing=mode==='editmode'||mode==='playmode'
   const active=!!job||starting
@@ -46,7 +53,7 @@ export function EditorVerification({task,record,disabled,share,refresh,unity}){
   async function cancel(){
     try{await rpc('editor.cancel',{...args,jobId:job});show('正在结束等待…')}catch(e){fail(e.message)}
   }
-  return <details className="ev-panel">
+  return <details className="ev-panel" ref={panel}>
     <summary><MonitorCheck/><strong>Unity 编辑器验证</strong>
       <small>{active?'验证中…':unity?.matched?'已匹配当前项目':'按项目路径匹配'}</small></summary>
     <div className="ev-controls">
@@ -78,7 +85,7 @@ export function EditorEvidence({task,file}){
   }
   return <div className="ev-proof">
     <small>Unity {v.version} · {choices[v.mode]?.[0]} · {new Date(v.at).toLocaleString('zh-CN')}
-      {v.frame?' · 运行帧 '+v.frame+' · '+v.width+' × '+v.height:' · 运行编号 '+v.runId}</small>
+      {v.filter&&' · 筛选 '+v.filter}{v.frame?' · 运行帧 '+v.frame+' · '+v.width+' × '+v.height:' · 运行编号 '+v.runId}</small>
     {v.failures?.map((f,i)=><p key={i} className="warning">{f.name} · {f.status} {f.message}</p>)}
     <button type="button" className="link" onClick={exportFile}>{v.frame?'下载运行截图':'下载测试摘要 XML'}</button>
     {error&&<small role="alert">{error}</small>}

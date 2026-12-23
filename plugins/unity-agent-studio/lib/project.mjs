@@ -59,6 +59,10 @@ function editorPath(value) {
 }
 const samePath = (a, b) => path.relative(a, b) === '';
 // A verification is pinned to both the physical project and the Editor PID.
+export function sameEditorPath(expected,reported) {
+  const a=editorPath(expected),b=editorPath(reported)
+  return !!a&&!!b&&samePath(a,b)
+}
 export async function identifyEditor(projectPath,signal) {
   const root=editorPath(projectPath)
   if(!root)throw Error('请先连接本机 Unity 项目')

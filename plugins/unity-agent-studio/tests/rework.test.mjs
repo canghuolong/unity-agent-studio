@@ -132,3 +132,34 @@ test('invalid source, clip, privileges, stale state and double approval cannot s
   await assert.rejects(w.send('dispatch.versions',{id:root.id}),/项目/)
   await assert.rejects(w.send('dispatch.rework',base),/项目/)
 })
+
+test('editing an older acceptance does not make it the latest recheck within an edition',async t=>{
+  const w=await fixture(t)
+  const a=await w.grant(w.original)
+  const result=await w.done(await w.send('dispatch.resummarize',{id:w.original.id,version:a.version,confirmed:true,
+    revision:a.revisions.lead,contextToken:a.contextToken}))
+  const record=await w.send('acceptance.get',{id:w.original.id})
+  await w.send('acceptance.review',{id:w.original.id,version:record.version,decision:'return',
+    items:record.criteria.map(()=>({status:'insufficient',evidence:'仅改旧记录'}))})
+  const history=await w.send('dispatch.versions',{id:w.original.id})
+  assert.equal(history.latestId,result.id)
+  assert.deepEqual(history.items.map(v=>v.id),[w.original.id,result.id])
+  await assert.rejects(w.send('dispatch.rework',a),/最新|更新/)
+})
+
+test('lead recheck and rework honor an explicit memory selection even when project defaults differ',async t=>{
+  const w=await fixture(t)
+  const source=await w.run({role:'lead',prompt:'制作水晶的验收经验'})
+  await w.send('acceptance.review',{id:source.id,version:0,decision:'accept',items:[{status:'pass',evidence:'拾取时应保留两种音色'}]})
+  const g=await w.grant(w.original)
+  const p={id:w.original.id,confirmed:true,version:g.version,revision:g.revisions.lead,contextToken:g.contextToken}
+  await assert.rejects(w.send('dispatch.resummarize',{...p,useMemory:'yes'}))
+  const root=await w.done(await w.send('dispatch.resummarize',{...p,useMemory:true}))
+  assert.equal(root.memories?.[0].taskId,source.id)
+  await w.send('memory.configure',{revision:0,recall:true})
+  const a=await w.grant(root)
+  await assert.rejects(w.send('dispatch.rework',{...a,useMemory:'yes'}))
+  const next=await w.done(await w.send('dispatch.rework',{...a,useMemory:false}))
+  assert.equal(next.status,'done')
+  assert.equal(next.memories,undefined)
+})

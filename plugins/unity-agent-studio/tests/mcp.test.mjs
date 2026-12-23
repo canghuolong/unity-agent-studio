@@ -171,3 +171,15 @@ test('modern clients get required private cache hints for discovery, lists and r
     assert.equal(result.cacheScope, 'private');
   }
 });
+
+test('custom project roles contribute to a count without disclosing their names, IDs or memory',async()=>{
+  const role='custom_0123456789abcdef_项目私密标识'
+  const [, response]=await exchange([init(),call('unity_studio_status')],{
+    dispatch:async()=>({customAgents:[{role}],tasks:[{role,status:'running',memories:[{title:'private'}]},
+      {role:'custom_0111111111111111_外部角色',status:'done'}]})
+  })
+  const result=response.result.structuredContent
+  assert.equal(result.roles.custom.running,1)
+  assert.equal(result.roles.custom.done,0)
+  assert.doesNotMatch(JSON.stringify(response),/项目私密标识|abcdef|外部角色|private/)
+})

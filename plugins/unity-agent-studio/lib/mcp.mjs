@@ -1,5 +1,6 @@
 import manifest from '../plugin.json' with {type:'json'};
 // Newline-delimited JSON-RPC. Keep stdout exclusively for the MCP transport.
+import { customName } from './role-id.mjs'
 import { roleIds } from './knowledge.mjs'
 import { createInterface } from 'node:readline';
 
@@ -63,11 +64,13 @@ function supportsApp(capabilities) {
 // to model-visible tools, even if future versions add more state fields.
 function summarize(state) {
   const roles = {};
-  for (const role of roleIds) {
+  const custom = new Set((state.customAgents||[]).map(r=>r.role).filter(customName));
+  for (const role of custom.size ? [...roleIds, 'custom'] : roleIds) {
     roles[role] = { running: 0, queued: 0, review: 0, done: 0, failed: 0, stopped: 0 };
   }
   for (const { role, status } of state.tasks) {
-    if (Object.hasOwn(roles, role) && Object.hasOwn(roles[role], status)) roles[role][status]++;
+    const key = custom.has(role) ? 'custom' : roleIds.includes(role) ? role : '';
+    if (key && Object.hasOwn(roles[key], status)) roles[key][status]++;
   }
   const name = state.project?.name;
   return { project: typeof name === 'string' ? name.split(/[\\/]/).pop() : null, roles };

@@ -116,6 +116,7 @@ function Facts({record,task,Sheet}){
     </details>}
   </div>
 }
+import {ReviewMemory} from './memory'
 export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,draft,edit,data,go}){
   const [record,put]=useState(null),[busy,lock]=useState(false),[share,allowShare]=useState(false)
   const [error,fail]=useState(''),[notice,report]=useState('')
@@ -200,6 +201,7 @@ export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,dra
     {record.stale.length>0&&<div role="alert" className="notice warning"><TriangleAlert/>任务依据已改变，需重新执行后复验 · {record.stale.join('，')}</div>}
     {visible&&data&&task.dispatch?.phase==='complete'&&<Editions task={task} data={data} go={go} Sheet={Sheet} draft={draft}/>}
     {visible&&<ReviewMedia task={task} key={mediaRevision}/>}
+    {data&&<ReviewMemory key={'memory-'+record.version} task={task} record={record} go={go}/>}
     <Facts task={task} Sheet={Sheet} record={record}/>
     {data&&task.path&&<EditorVerification key={task.id} task={task} record={record} share={share} unity={data.unity}
       disabled={busy||conflict||record.files.length>=5} refresh={()=>run('get')}/>}

@@ -26,7 +26,7 @@ export function editorJobs({verify=verifyEditor,get,attach,checkPath}){
     if(record.version!==p.version)throw Error('验收记录版本已变化，请重新核对')
     if(record.files.length>=5)throw Error('验收附件已满，请先移除不需要的附件')
     const jobId=randomUUID(),controller=new AbortController()
-    const job=active={id:p.id,path:p.path,jobId,status:'running',controller}
+    const job=active={id:p.id,path:p.path,mode:p.mode,filter:p.filter||'',jobId,status:'running',controller}
     if(jobs.size>=16)jobs.delete(jobs.keys().next().value)
     jobs.set(jobId,job)
     void (async()=>{
@@ -45,5 +45,9 @@ export function editorJobs({verify=verifyEditor,get,attach,checkPath}){
     })()
     return {jobId,status:job.status}
   }
-  return {invalidate,dispatch,busy:()=>!!active}
+  function current(t){
+    if(active?.path===t.path&&active.id===t.id&&!active.controller.signal.aborted)
+      return {jobId:active.jobId,mode:active.mode,filter:active.filter}
+  }
+  return {current,invalidate,dispatch,busy:()=>!!active}
 }

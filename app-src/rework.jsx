@@ -59,6 +59,7 @@ function Comparison({path,items,current,go}){
 
 function ReworkForm({task,data,history,go,draft}){
   const [approved]=useState(()=>grant(data))
+  const [useMemory,remember]=useState(!!data.memorySettings?.recall)
   const [rows,edit]=useState(()=>task.dispatch.tasks.map((row,i)=>{
     const item=draft?.items?.[i],suggest=item?.status&&item.status!=='pass'
     const action=row.status==='done'&&(!suggest||!data.agents[row.role])?'keep':row.role==='test'?'retest':'revise'
@@ -82,7 +83,7 @@ function ReworkForm({task,data,history,go,draft}){
         role,sourceId,action,...(action!=='keep'&&{feedback,access,...(role==='audio'&&{renderAudio,
           ...(clipIndex!==''&&{clipIndex:Number(clipIndex)})})})
       }))
-      const {id}=await rpc('dispatch.rework',{...approved,path:task.path,id:task.id,version:task.dispatch.version,approved:true,tasks})
+      const {id}=await rpc('dispatch.rework',{...approved,path:task.path,id:task.id,version:task.dispatch.version,approved:true,tasks,useMemory})
       go('lead',id)
     }catch(e){fail(e.message);lock(false)}
   }
@@ -126,6 +127,7 @@ function ReworkForm({task,data,history,go,draft}){
         </>}
       </div>
     })}
+    {task.path&&<label className="dp-share"><input type="checkbox" checked={useMemory} disabled={busy} onChange={e=>remember(e.target.checked)}/>返工和汇总按角色带入相关记忆</label>}
     {selected.some(r=>r.access==='full')&&<p className="warning">完全权限的角色可联网并读写工作目录外的文件。{data.parallelFullAccess?'并行已开启，请避免修改相同文件。':''}</p>}
     {(error||stale)&&<p role="alert" className="warning">{stale?'项目资料、权限或并行设置已变更，请关闭后重新核对。':error}</p>}
     <div className="rw-line">

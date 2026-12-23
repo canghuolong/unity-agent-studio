@@ -121,6 +121,7 @@ function report(t,r) {
   if(r.automated.unpaired?.length)lines.push('- 资源与 .meta 不成对 '+r.automated.unpaired.join('、'))
   if(skipped)lines.push('- 未跟踪的文件 '+skipped+' 个')
   if(r.revision!==undefined)lines.push('- 项目资料 v'+r.revision+' · 开发规范 '+r.rulesHash)
+  for(const m of t.memories||[])lines.push('- 项目记忆 '+m.title+' · 来源任务 '+m.taskId+' · 验收 v'+m.version+' · '+m.reason)
   for(const k of r.knowledge)lines.push('- '+k.title+' · '+k.id+' · '+k.hash,...k.sources.map(s=>'  - '+s))
   for(const f of r.files){
     lines.push('- '+(f.summary?'NUnit 通过 '+f.summary.passed+'/'+f.summary.total+'，失败 '+f.summary.failed:'截图')+' · '+f.mime+' · '+f.sha256)

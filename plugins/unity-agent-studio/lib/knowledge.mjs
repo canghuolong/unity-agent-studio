@@ -81,7 +81,11 @@ export function createInbox(db,documents) {
     finish.run('approved',note.trim(),now,path,p.id)
     return saved
   }
+  const status=db.prepare('SELECT status FROM knowledge_inbox WHERE project=? AND id=?')
+  const withdraw=db.prepare("DELETE FROM knowledge_inbox WHERE project=? AND id=? AND status='pending'")
   return {
+    status:(path,id)=>status.get(path,id)?.status,
+    withdraw:(path,id)=>withdraw.run(path,id),
     count:path=>path?pending.get(path).n:0,
     list:path=>({items:rows.all(path).map(({body,...row})=>({...row,...JSON.parse(body)}))}),
     add,review,clean
