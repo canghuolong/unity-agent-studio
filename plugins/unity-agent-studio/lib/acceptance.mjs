@@ -1,3 +1,4 @@
+import {nameOf} from './dispatch.mjs'
 import {randomUUID} from 'node:crypto'
 import {digest,parseAttachment,trackFiles,changedFiles} from './evidence.mjs'
 
@@ -61,6 +62,7 @@ function evaluate(state,p) {
   const verdict=items.some(e=>e.status==='fail')?'changes':items.some(e=>e.status==='insufficient')?'insufficient':'accepted'
   if(verdict==='accepted'){
     if(p.decision!=='accept')throw Error('请明确确认验收')
+    if(state.dispatchIssues?.length)throw Error('派发任务尚未满足验收条件 · '+state.dispatchIssues.join('，'))
     if(state.stale.length)throw Error('任务依据已变化，请基于最新内容重新执行并复验')
     if(state.automated.unpaired?.length)throw Error('资源与 .meta 不成对，请修复后复验')
     if(state.files.some(f=>f.kind==='nunit'&&!f.summary.passedAll))throw Error('测试未全部通过，请补充通过的测试报告后再验收')
@@ -76,6 +78,27 @@ function report(t,r) {
   if(t.peer)lines.push('- 同图独立核对任务 '+t.peer.id)
   if(r.legacy)lines.push('- 历史任务缺少运行时快照')
   if(r.stale.length)lines.push('- 需复验的内容 '+r.stale.join('，'))
+  if(t.dispatch?.phase==='complete'){
+    lines.push('','## 主控派发与验收建议','','- 审核派发时间 '+new Date(t.dispatch.approvedAt).toISOString())
+    lines.push('',t.dispatch.conclusion,'')
+    for(const row of t.dispatch.tasks){
+      const access={full:'完全权限',write:'项目写入',read:'只读项目',isolated:'独立目录'}[row.executedAccess||row.access]
+      lines.push('- '+nameOf(row.role)+' Agent · '+row.id+' · '+({done:'已交付',failed:'失败',stopped:'已停止'}[row.status]||row.status)+' · '+(row.executedAccess?'执行':'清单')+'权限 '+access,
+        '  - 任务 '+row.task,'  - 等待 '+(row.dependsOn.map(nameOf).join('、')||'无'),
+        '  - 标准 '+row.criterion,'  - 主控建议 '+labels[row.decision]+' · '+row.evidence)
+      for(const conflict of row.conflicts||[])lines.push('  - 文件冲突提醒 · '+nameOf(conflict.role)+' Agent · '+conflict.path)
+    }
+    lines.push('','### 成员运行证据','')
+    for(const group of r.deliveries){
+      const {commands,files,skipped,sounds}=group
+      lines.push('- '+nameOf(group.role)+' Agent · 跟踪文件 '+files.length+' 个')
+      for(const path of files)lines.push('  - '+path)
+      if(skipped)lines.push('  - 未跟踪文件 '+skipped+' 个')
+      if(commands)lines.push('  - 本地命令 '+commands.total+' 次，失败或无成功退出码 '+commands.failed+' 次')
+      if(sounds)lines.push('  - 音效 '+sounds+' 个')
+    }
+    for(const issue of r.dispatchIssues)lines.push('- 需处理 '+issue)
+  }
   lines.push('','## 验收标准','')
   r.criteria.forEach((c,i)=>{
     const outcome=r.items[i]
@@ -132,6 +155,29 @@ export function createAcceptance(db,documents){
     }else write.run(t.id,JSON.stringify(record))
     t.verdict='pending'
   }
+  // A single human review covers the whole batch. Checking the child records
+  // here prevents a stale asset or a failed test from passing via the parent.
+  function batchEvidence(t){
+    const issues=[],deliveries=[]
+    for(const item of t.dispatch.tasks){
+      const prefix=nameOf(item.role)+' Agent · '
+      const delivery={role:item.role,files:[]}
+      deliveries.push(delivery)
+      if(item.status!=='done'){issues.push(prefix+(item.error||'未交付'));continue}
+      const child=lookup.get(item.id)
+      if(!child){issues.push(prefix+'缺少运行证据');continue}
+      const state=snapshot(t,JSON.parse(child.body),documents)
+      delivery.files=state.tracked.map(file=>file.path)
+      delivery.commands=state.automated.commands
+      delivery.skipped=state.automated.skipped
+      delivery.sounds=state.automated.sounds.length
+      if(state.stale.length)issues.push(prefix+'证据已变化，请复验')
+      else if(state.verdict==='changes'||state.verdict==='insufficient')issues.push(prefix+labels[state.verdict])
+      if(state.automated.unpaired?.length)issues.push(prefix+'资源与 .meta 不成对')
+      if(state.files.some(f=>f.kind==='nunit'&&!f.summary.passedAll))issues.push(prefix+'测试未全部通过')
+    }
+    return {dispatchIssues:issues,deliveries}
+  }
   function dispatch(action,t,p,save){
     if(t.status!=='done')throw Error('只能验收已完成的任务')
     const row=lookup.get(t.id)
@@ -145,6 +191,10 @@ export function createAcceptance(db,documents){
       return {entry,revision,changed:entryHash(entry)!==used.hash}
     }
     const current=snapshot(t,record,documents)
+    if(t.dispatch?.phase==='complete'){
+      Object.assign(current,batchEvidence(t))
+      if(current.dispatchIssues.length&&current.verdict==='accepted')current.verdict='stale'
+    }
     if(action==='acceptance.get')return current
     if(action==='acceptance.report')return {markdown:report(t,current)}
     if(action==='acceptance.file'){
@@ -181,7 +231,7 @@ export function createAcceptance(db,documents){
       t.verdict=record.verdict
       save(t)
       db.exec('RELEASE review_task')
-      return {...record,stale:current.stale,staleEntries:current.staleEntries,verdict:current.stale.length?'stale':record.verdict}
+      return {...current,...record,verdict:current.stale.length?'stale':record.verdict}
     }catch(error){
       db.exec('ROLLBACK TO review_task; RELEASE review_task')
       throw error

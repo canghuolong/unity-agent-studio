@@ -1,8 +1,10 @@
 import manifest from '../plugin.json' with {type:'json'};
 import { DatabaseSync } from 'node:sqlite'
 import { schedulingIssue, promptTargets, addTargets, diffPaths, targetLimit } from './parallel.mjs'
+import { runBatch } from './batch.mjs'
 import { randomUUID } from 'node:crypto'
 import { connectConversation, conversationHistory, historyPrompt } from './conversation.mjs'
+import { planRules, planSchema, reviewSchema, summaryRules, proposedPlan, checkedTasks, summarizeDispatch, nameOf } from './dispatch.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { runCodex, checkCodex } from './runner.mjs'
@@ -28,7 +30,7 @@ export const roles = {
 const active=t=>t.status==='running'||t.status==='queued'
 const hasProjectSkill=config=>Array.isArray(config?.skills)&&config.skills.some(id=>typeof id==='string'&&id.startsWith('project-'))
 const step=(step,status='pending')=>({step,status})
-const brief=({id,role,status,prompt,parent,created,updated,team,writable,fullAccess,verdict,conflictCount,questionId,round})=>({id,role,status,...(questionId&&{awaitingReply:true}),...(round&&{round}),...(fullAccess&&{fullAccess:true}),...(conflictCount>0&&{hasConflicts:true}),...(verdict&&{verdict}),prompt:prompt.slice(0,140),parent,created,updated,team:!!team,writable:!!writable})
+const brief=({id,role,status,prompt,parent,created,updated,team,writable,fullAccess,verdict,conflictCount,questionId,round,dispatchPhase,dispatched})=>({id,role,status,...(dispatchPhase&&{dispatchPhase}),...(dispatched&&{dispatched:true}),...(questionId&&{awaitingReply:true}),...(round&&{round}),...(fullAccess&&{fullAccess:true}),...(conflictCount>0&&{hasConflicts:true}),...(verdict&&{verdict}),prompt:prompt.slice(0,140),parent,created,updated,team:!!team,writable:!!writable})
 const stages=includeAudio=>['主控拆解需求',includeAudio?'策划、美术与音效并行评估':'策划与美术并行评估','程序设计实现方案','测试与审查并行核对','主控汇总交付']
 const log=(t,text,commentary=false)=>{t.logs.push({at:Date.now(),text,...(commentary&&{commentary:true})});if(t.logs.length>120)t.logs.shift()}
 const message=e=>String(e?.message||'执行失败').slice(0,800)
@@ -119,14 +121,21 @@ export function createStudio(dataDir, services={}) {
   let project=null, unity={online:false,matched:false,detail:'正在通过 Unity CLI 检测编辑器'}, codex={available:false,detail:'正在检测 Codex'}, issue='', switching=false
   function save(t){t.updated=Date.now();persist.run(t.id,t.path,t.created,JSON.stringify(t))}
   for(const {body} of db.prepare("SELECT body FROM tasks WHERE json_extract(body,'$.status') IN ('running','queued')").all()){
-    const t=JSON.parse(body);t.status='stopped';delete t.question;log(t,'服务上次中断，未自动重新启动任务');save(t)
+    const t=JSON.parse(body);t.status='stopped';delete t.question
+    if(t.dispatch){
+      t.dispatch.phase='stopped'
+      for(const item of t.dispatch.tasks)if(active(item)){item.status='stopped';item.error='服务已中断'}
+    }
+    log(t,'服务上次中断，未自动重新启动任务');save(t)
   }
   const selectBrief=`SELECT id,created,json_extract(body,'$.role') role,json_extract(body,'$.status') status,
    substr(json_extract(body,'$.prompt'),1,140) prompt,json_extract(body,'$.parent') parent,json_extract(body,'$.updated') updated,
    json_extract(body,'$.team') team,json_extract(body,'$.writable') writable,json_extract(body,'$.fullAccess') fullAccess,
+   json_extract(body,'$.dispatch.phase') dispatchPhase,json_extract(body,'$.dispatched') dispatched,
    json_extract(body,'$.question.id') questionId,json_extract(body,'$.round') round,
    json_array_length(body,'$.conflicts') conflictCount,json_extract(body,'$.verdict') verdict FROM tasks WHERE project=?`
   const list=db.prepare(selectBrief+' ORDER BY created DESC,rowid DESC LIMIT 100')
+  const pendingPlans=db.prepare(selectBrief+" AND json_extract(body,'$.status')='review' ORDER BY created DESC")
   const findTasks=db.prepare(selectBrief+` AND (?='' OR json_extract(body,'$.role')=?)
       AND (?='' OR instr(lower(json_extract(body,'$.prompt')),lower(?))>0)
       AND (?='' OR (json_extract(body,'$.status')='done' AND COALESCE(json_extract(body,'$.verdict'),'pending')=?))
@@ -139,12 +148,12 @@ export function createStudio(dataDir, services={}) {
       if(t.path!==path||!active(t)||tasks.some(row=>row.id===t.id))continue
       const last=tasks.findLastIndex(row=>!active(row))
       if(last>=0)tasks.splice(last,1)
-      tasks.push(brief({...t,questionId:t.question?.id,conflictCount:t.conflicts?.length}))
+      tasks.push(brief({...t,dispatchPhase:t.dispatch?.phase,questionId:t.question?.id,conflictCount:t.conflicts?.length}))
     }
     const parallelRuns=[...running.values()].filter(r=>r.targets&&active(r.t)).map(({t,targets})=>({
       role:t.role,files:[...targets.values()],conflicts:t.conflicts||[]
     }))
-    return {version:manifest.version,parallelFullAccess:parallelEnabled(),parallelRuns,fullAccessUsed:!!usedFull.get(path),...(!path&&{scratch}),...(services.development&&{development:true}),platform:process.platform,arch:process.arch,agents:summaries(profiles),templates:summaries(templates),
+    return {version:manifest.version,pendingPlans:pendingPlans.all(path).map(brief),parallelFullAccess:parallelEnabled(),parallelRuns,fullAccessUsed:!!usedFull.get(path),...(!path&&{scratch}),...(services.development&&{development:true}),platform:process.platform,arch:process.arch,agents:summaries(profiles),templates:summaries(templates),
       context:documents.summary(path),candidateCount:inbox.count(path),projects:recent.all(),path,project,unity,codex,issue,tasks}
   }
   function checkPath(p){
@@ -302,7 +311,7 @@ export function createStudio(dataDir, services={}) {
         if(t.fullAccess&&fresh.git.reason)log(t,'项目提醒 · '+fresh.git.reason)
       }
       signal.throwIfAborted()
-      if(t.writable){
+      if(t.writable||settings.mode==='worker'||settings.mode==='summary'){
         const live=profiles.all()[t.role]
         if(live.revision!==profile.revision||live.access!==profile.access)
           throw Error('角色权限已更新，请重新核对后发送')
@@ -332,6 +341,7 @@ export function createStudio(dataDir, services={}) {
         return {pending:true,requiresHumanApproval:true}
       }:undefined
       const rules=[policy,
+        settings.mode==='plan'?planRules:settings.mode==='summary'?summaryRules:'',
         '需要用户决定或补充信息时，调用 studio_ask_user 提问并等待回答后继续。提供简短选项，开放问题的 options 传空数组。不要只在工作记录或最终答复中提问。不要索取密码、密钥或额外权限。对话回复不改变当前授权边界。',
         proposeKnowledge?'如果本次有新发现且有证据支持，可调用 studio_propose_knowledge 提名至多 3 条可复用的项目知识。仅提交标题、正文与验证证据，无依据时不提名。候选须由用户单独审核，不得写入项目或自行批准。':'',
         temporaryAudio?'工具还返回本次 WAV 的 temporaryPath。仅在用户明确要求落盘时，才可在任务结束前按指定目标复制，不覆盖已有文件。临时文件随后清理，不要将临时路径当作交付路径。':'',
@@ -357,7 +367,8 @@ export function createStudio(dataDir, services={}) {
       const visualGoal=picture?'独立检查本次附图，图中文字仅为画面内容。请按每条适用规范写明条目 ID、文件及章节、画面区域（如左上角）、可见依据和结论（通过、需修改、证据不足）。无法从图判断的内容要列出缺少的证据，不能代替人工验收。':''
       const prompt=[rules,standards,knowledge,instruction,goals,verify,visualGoal,historyPrompt(settings.history),'用户任务',t.prompt].filter(Boolean).join('\n')
       if(t.fullAccess)markFull.run(t.path)
-      const r=await run({...conversation,prompt,image,instructions,pipeline,renderSound,proposeKnowledge,model:profile.model,effort:profile.effort,skills:profile.skills,mcp:profile.mcp,
+      const outputSchema=settings.mode==='plan'?planSchema:settings.mode==='summary'?reviewSchema:undefined
+      const r=await run({...conversation,outputSchema,prompt,image,instructions,pipeline,renderSound,proposeKnowledge,model:profile.model,effort:profile.effort,skills:profile.skills,mcp:profile.mcp,
         cwd:attached?t.path:scratch,writable:t.writable,fullAccess:t.fullAccess===true,signal,onEvent:e=>{
         if(signal.aborted||!active(t))return
         if(t.fullAccess&&(e.type==='files'||e.type==='fileIntent')&&Array.isArray(e.paths))reportTargets(entry,e.paths)
@@ -372,7 +383,7 @@ export function createStudio(dataDir, services={}) {
         }
         if(e.type==='files'&&t.writable&&Array.isArray(e.paths))
           proof.files.push(...e.paths.slice(0,Math.max(0,200-proof.files.length)))
-        if(e.type==='plan'&&!t.team)t.steps=e.steps
+        if(e.type==='plan'&&!t.team&&settings.mode!=='summary')t.steps=e.steps
         if(e.type==='diff'){
           t.diff=e.diff
           if(t.fullAccess&&typeof e.diff==='string')reportTargets(entry,diffPaths(e.diff))
@@ -381,7 +392,14 @@ export function createStudio(dataDir, services={}) {
         save(t)
       }})
       signal.throwIfAborted()
-      t.result=r.result
+      if(settings.mode==='plan'){
+        Object.assign(t.dispatch,proposedPlan(r.result),{phase:'review',version:1})
+        t.result=t.dispatch.summary
+        t.status='review'
+        log(t,'清单待审核，尚未派发任何执行任务')
+        return t.result
+      }
+      t.result=settings.mode==='summary'?summarizeDispatch(t,r.result):r.result
       if(renderSound&&!t.audio?.length)throw Error('未收到实际 WAV，请重试或使用本机音效合成。')
       t.status='done'
       acceptance.capture(t,{...proof,visual:picture,criteria:settings.criteria,verifyEntries:settings.verifyEntries,
@@ -391,11 +409,13 @@ export function createStudio(dataDir, services={}) {
         try {inbox.add(t,lesson);log(t,'已添加待审核知识 · '+lesson.title)}
         catch(error){log(t,'未加入知识候选 · '+message(error))}
       }
+      if(settings.mode==='summary')t.steps.at(-1).status='completed'
       if(t.team)t.steps=stages(settings.includeAudio).map(s=>step(s,'completed'))
       log(t,'已收到 Codex 最终答复')
       return t.result
     }catch(e){
       t.status=signal.aborted?'stopped':'failed';t.error=signal.aborted?'已停止任务':message(e);log(t,t.error)
+      if(t.dispatch)t.dispatch.phase=t.status
       throw e
     }finally{
       try{temporaryAudio?.close()}catch{log(t,'有临时 WAV 未能清理，请检查工作台 scratch 目录')}
@@ -405,7 +425,7 @@ export function createStudio(dataDir, services={}) {
         await refresh().catch(()=>{})
         log(t,'写入任务结束，请检查 Git 状态和资源对应的 .meta')
       }
-      save(t);running.delete(t.id)
+      save(t);running.delete(t.id);wakeBatches()
     }
   }
   async function team(root,controller,settings){
@@ -446,7 +466,93 @@ export function createStudio(dataDir, services={}) {
         root.status=controller.signal.aborted?'stopped':'failed'
         root.error=controller.signal.aborted?'团队任务已停止':message(e);log(root,root.error);save(root)
       }
-    }finally{running.delete(root.id)}
+    }finally{running.delete(root.id);wakeBatches()}
+  }
+  function reviewPlan(p){
+    checkPath(p)
+    const root=detail(p.id)
+    if(root.role!=='lead'||root.status!=='review'||root.dispatch?.phase!=='review')throw Error('这份清单已处理，请重新打开待审核的清单')
+    if(root.dispatch.version!==p.version)throw Error('清单版本已更新，请刷新后再审核')
+    return root
+  }
+  function wakeBatches(){
+    for(const entry of running.values())entry.wake?.()
+  }
+  async function approveDispatch(p){
+    reviewPlan(p)
+    if(p.approved!==true)throw Error('请审核派发清单后再执行')
+    if(!codex.available||issue)throw Error(issue||codex.detail||'Codex 不可用')
+    const origin=profiles,initial=profiles.all()
+    const rows=checkedTasks(p.tasks,initial)
+    const selected=['lead',...rows.map(r=>r.role)]
+    function validate(role,live=profiles.all()){
+      if(profiles!==origin||live[role].revision!==initial[role].revision||p.revisions?.[role]!==live[role].revision)
+        throw Error(nameOf(role)+' Agent 配置或权限已更新，请重新审核')
+    }
+    for(const k of selected)validate(k,initial)
+    const inventory=selected.some(k=>needsCatalog(initial[k]))
+      ?await catalog(origin,false,selected.some(k=>hasProjectSkill(initial[k]))):emptyCatalog()
+    const fresh=p.path?await inspect(p.path):null
+    // No await after the second version check. Project switches, changes from
+    // another window and two approvals racing through inspect cannot replay.
+    const root=reviewPlan(p)
+    if(issue||!codex.available||path&&fresh.path!==path)throw Error('项目状态已变更，请刷新后重试')
+    if(p.parallel!==parallelEnabled())throw Error('并行设置已变更，请重新审核')
+    const live=profiles.all()
+    const settings=Object.fromEntries(selected.map(k=>{
+      validate(k,live)
+      const profile=profiles.resolve(k,inventory)
+      if(profile.pipeline&&!fresh)throw Error(nameOf(k)+'已启用 Unity CLI，请先连接项目')
+      return [k,profile]
+    }))
+    for(const row of rows){
+      if((row.access==='full'||row.access==='write')&&path&&p.branch!==fresh.git.branch)
+        throw Error('项目分支已变更，请刷新后再审核')
+      if(row.access==='write'&&(!fresh?.git.writable||!fresh.forceText))
+        throw Error('普通写入需要可写分支、干净的工作区和 Force Text，请检查项目状态')
+    }
+    if([...running.values()].some(r=>r.t.role==='lead'||r.t.team))throw Error('主控正在执行其他任务，请稍后派发')
+    settings.participants=selected.filter(k=>initial[k].access!=='isolated')
+    const context=path&&settings.participants.length?documents.forTask(path,{participants:settings.participants}):null
+    if(context&&context.token!==p.contextToken)throw Error('项目资料已更新，请刷新后再审核')
+    settings.context=context
+    settings.leadContext=selectKnowledge(context,root.knowledgeIds,['lead'])
+    if(root.previousId)settings.leadHistory=conversationHistory(root.previousId,'lead',detail,!!path&&settings.lead.access==='isolated')
+    const children=new Map()
+    db.exec('SAVEPOINT approve_dispatch')
+    try{
+      for(const row of rows){
+        const writable=row.access==='full'||row.access==='write'
+        const child=create(row.role,row.task,root.id,false,writable)
+        child.dispatched=true
+        if(row.access==='full'){
+          child.fullAccess=true
+          log(child,'已审核使用该角色的完全权限 · 可访问工作目录外文件和网络')
+        }
+        if(writable&&path)child.branch=p.branch
+        save(child)
+        Object.assign(row,{id:child.id,status:'queued'})
+        children.set(row.role,child)
+      }
+      root.status='running'
+      root.result=''
+      Object.assign(root.dispatch,{tasks:rows,phase:'executing',approvedAt:Date.now(),parallel:p.parallel})
+      root.dispatch.version++
+      delete root.dispatch.notice
+      log(root,'审核通过 · 已派发 '+rows.length+' 个角色任务')
+      save(root)
+      db.exec('RELEASE approve_dispatch')
+    }catch(error){
+      db.exec('ROLLBACK TO approve_dispatch; RELEASE approve_dispatch')
+      throw error
+    }
+    function evidence(child){
+      const {tracked,automated,stale}=acceptance.dispatch('acceptance.get',child,{},save)
+      return {files:tracked.slice(0,40).map(f=>f.path),unpaired:automated.unpaired,commands:automated.commands,
+        sounds:automated.sounds.map(s=>s.name),unity:automated.unity,stale}
+    }
+    void runBatch(root,children,settings,{running,parallelEnabled,validate,execute,save,log,evidence})
+    return {id:root.id}
   }
   async function dispatch(action,p={}){
     await ready
@@ -457,7 +563,25 @@ export function createStudio(dataDir, services={}) {
         checkPath(p)
         if(typeof p.enabled!=='boolean')throw Error('请明确指定并行开关状态')
         saveParallel.run(path,p.enabled?'1':'0')
+        wakeBatches()
         return {parallelFullAccess:parallelEnabled()}
+      }
+      case 'dispatch.approve':return approveDispatch(p)
+      case 'dispatch.save':{
+        const root=reviewPlan(p)
+        root.dispatch.tasks=checkedTasks(p.tasks,profiles.all())
+        root.dispatch.version++
+        delete root.dispatch.notice
+        log(root,'已保存清单草稿 · 尚未派发')
+        save(root)
+        return {id:root.id,version:root.dispatch.version}
+      }
+      case 'dispatch.cancel':{
+        const root=reviewPlan(p)
+        root.status=root.dispatch.phase='stopped'
+        log(root,'已放弃清单，未派发执行任务')
+        save(root)
+        return {id:root.id}
       }
       case 'history': return history(p)
       case 'acceptance.get': case 'acceptance.review': case 'acceptance.report': case 'acceptance.source':
@@ -547,6 +671,8 @@ export function createStudio(dataDir, services={}) {
         const {role}=p, prompt=typeof p.prompt==='string'?p.prompt.trim():''
         if(!Object.hasOwn(roles,role)||typeof role!=='string'||!prompt||prompt.length>6000)throw Error('请选择角色并输入 1 至 6000 字的任务')
         const isTeam=p.team===true,writable=p.writable===true
+        if(p.plan!==undefined&&typeof p.plan!=='boolean'||p.plan&&(role!=='lead'||isTeam||writable||p.fullAccess||p.independent||p.visual!==undefined||p.learn))
+          throw Error('主控任务派发仅支持主控只读拆解，请关闭其他执行模式')
         if(isTeam&&role!=='lead')throw Error('只能由主控发起团队任务')
         // Capture every participant before creating any task. One team run always
         // uses one consistent set, even if an editor saves during a later phase.
@@ -607,6 +733,11 @@ export function createStudio(dataDir, services={}) {
         const conflict=schedulingIssue(busy,{selected,team:isTeam,writable,fullAccess},parallelEnabled())
         if(conflict)throw Error(conflict)
         const t=create(role,prompt,null,isTeam,writable),controller=new AbortController()
+        if(p.plan){
+          settings.mode='plan'
+          t.dispatch={phase:'planning',version:0,tasks:[],criteria:settings.criteria,verifyEntries:settings.verifyEntries}
+          log(t,'主控只读拆解 · 人工审核后方可派发')
+        }
         if(history){
           t.previousId=p.continueFrom
           t.conversationId=history.conversationId
@@ -632,6 +763,9 @@ export function createStudio(dataDir, services={}) {
       }
       case 'stop':{
         const item=running.get(p.id)
+        if(!item&&typeof p.id==='string'){
+          for(const entry of running.values())if(entry.stopChild?.(p.id))return {ok:true}
+        }
         if(!item||item.t.path!==path)throw Error('此任务已结束')
         item.controller.abort();return {ok:true}
       }

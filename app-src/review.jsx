@@ -154,6 +154,15 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
       if(updated.verdict!=='stale')changed(updated.verdict)
     }catch(e){fail(e.message)}finally{lock(false)}
   }
+  function useSuggestions(){
+    const next=record.criteria.map((_,i)=>{
+      const row=task.dispatch.tasks[i],old=items[i]
+      if(!row||old?.status||old?.evidence)return old||{status:'',evidence:''}
+      return {status:row.decision,evidence:row.evidence}
+    })
+    edit({version:record.version,items:next})
+    report('主控建议已带入空白项。请核对后再确认。')
+  }
   function patch(i,fields){
     const next=record.criteria.map((_,j)=>({status:'',evidence:'',...items[j],...(i===j?fields:{})}))
     edit({version:record.version,items:next})
@@ -175,6 +184,7 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
         <button className="link" disabled={busy} onClick={()=>run('report')}><Download/>导出报告</button>
       </div>
     </div>
+    {!!record.dispatchIssues?.length&&<div className="notice warning" role="alert"><TriangleAlert/><span>以下派发任务需处理，暂时无法确认通过。{record.dispatchIssues.join(' / ')}</span></div>}
     {record.stale.length>0&&<div role="alert" className="notice warning"><TriangleAlert/>任务依据已改变，需重新执行后复验 · {record.stale.join('，')}</div>}
     <Facts task={task} Sheet={Sheet} record={record}/>
     <div className="between wf-files-title">
@@ -197,9 +207,14 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
       <small>{conflict?'验收记录已变更，请点击重新核对后复查草稿。':'验收草稿仅保留在当前页面，尚未提交。'}</small>
       <button className="link" disabled={busy} onClick={()=>{edit(null);fail('');report('')}}>撤销验收草稿</button>
     </div>}
+    {task.dispatch?.phase==='complete'&&<div className="dp-suggestions">
+      <small>主控建议只填入空白项，不会覆盖已填写的结论或证据。</small>
+      <button className="link" disabled={busy||conflict} onClick={useSuggestions}>带入主控建议</button>
+    </div>}
     <fieldset disabled={busy||conflict}>
       {record.criteria.map((c,i)=>{
         const num='第 '+(i+1)+' 项', value=items[i]||{}
+        const suggestion=task.dispatch?.tasks[i],delivery=record.deliveries?.[i]
         const entry=c.entryId&&record.knowledge.find(e=>e.id===c.entryId)
         return <div className="wf-criterion" key={i}>
           <div className="between"><strong>{i+1}. {c.label} {c.entryId&&<small>{c.entryId}</small>}</strong>
@@ -207,6 +222,14 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
               <option value="">选择结论</option>
               {Object.entries(decisions).map(([key,label])=><option value={key} key={key}>{label}</option>)}
             </select></div>
+          {suggestion&&<p className="dp-note">主控建议 · {decisions[suggestion.decision]} · {suggestion.evidence}</p>}
+          {delivery&&<div className="dp-evidence">
+            {delivery.commands&&<small>本地命令 {delivery.commands.total} 次 · 失败或无成功退出码 {delivery.commands.failed} 次</small>}
+            {!!delivery.sounds&&<small>音效 {delivery.sounds} 个</small>}
+            {!!delivery.skipped&&<small>未跟踪文件 {delivery.skipped} 个</small>}
+            {!!delivery.files.length&&<details><summary>核对文件 · {delivery.files.length} 个</summary>
+              {delivery.files.map(path=><div key={path}>{path}</div>)}</details>}
+          </div>}
           {entry&&<div className="wf-owner">
             <small>索引 v{record.revision} · {entry.sources.join(' · ')||'条目正文'}</small>
             {record.staleEntries?.includes(entry.id)&&<strong className="warning">本项需复验</strong>}
@@ -221,9 +244,9 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
     {error&&<p role="alert" className="notice warning">{error}</p>}
     <div className="wf-actions wf-submit">
       {['stale','changes','insufficient'].includes(verdict)&&!task.local&&!task.parent&&
-        <button className="link" onClick={()=>retry(record)}>带入新任务</button>}
+        <button className="link" onClick={()=>retry(record)}>{task.dispatch?'重新拆解':'带入新任务'}</button>}
       <button className="outline" disabled={!filled||allPass||busy||conflict} onClick={()=>run('review',{items,decision:'return'})}>记录退回</button>
-      <button className="primary" disabled={!allPass||conflict||failedTests||!!record.automated.unpaired?.length||!!record.stale.length||busy||(!draft&&verdict==='accepted')}
+      <button className="primary" disabled={!allPass||conflict||failedTests||!!record.automated.unpaired?.length||!!record.dispatchIssues?.length||!!record.stale.length||busy||(!draft&&verdict==='accepted')}
         onClick={()=>run('review',{items,decision:'accept'})}><Check/>确认验收</button>
     </div>
     {!!record.history.length&&<details className="wf-past"><summary>验收历史 · {record.history.length}</summary>

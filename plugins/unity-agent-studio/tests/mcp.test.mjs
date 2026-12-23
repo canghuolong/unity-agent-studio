@@ -96,6 +96,7 @@ test('status discloses only project basename, allowlisted roles and status count
           { role: 'code', status: 'running', prompt: 'private', log: ['private'], result: 'private' },
           { role: 'code', status: 'done', diff: 'private' },
           { role: 'art', status: 'failed' },
+        { role: 'lead', status: 'review', dispatch: { tasks: ['private'] } },
           { role: 'audio', status: 'queued', prompt: 'private' },
           { role: '__proto__', status: 'running' },
           { role: 'code', status: 'constructor' },
@@ -109,6 +110,7 @@ test('status discloses only project basename, allowlisted roles and status count
   assert.equal(summary.roles.code.running, 1);
   assert.equal(summary.roles.code.done, 1);
   assert.equal(summary.roles.art.failed, 1);
+  assert.equal(summary.roles.lead.review, 1);
   assert.equal(Object.keys(summary.roles).length, 7);
   assert.equal(summary.roles.audio.queued, 1);
   assert.doesNotMatch(JSON.stringify(result), /private|__proto__|constructor/);

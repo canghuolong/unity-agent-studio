@@ -278,7 +278,7 @@ test('applies a role, selected model and explicit skill without replacing local 
   });
   await run({ instructions: '角色规则', model: 'demo', effort: 'high', skills: [chosen] });
   const init = sent.find(m => m.method === 'initialize').params;
-  assert.equal(init.clientInfo.version, '1.7.0');
+  assert.equal(init.clientInfo.version, '1.8.0');
   const start = sent.find(m => m.method === 'thread/start').params;
   assert.equal(start.model, 'demo');
   assert.match(start.developerInstructions, /上级规则[\s\S]+角色规则/);
@@ -641,4 +641,14 @@ test('stopping with an unanswered question aborts the waiter and never sends an 
   assert.equal(aborted,true)
   assert.ok(!sent.some(m=>m.id===101&&m.result))
   assert.equal(sent.filter(m=>m.method==='turn/interrupt').length,1)
+})
+
+test('structured planning uses a host-owned turn schema without changing permission scope',async t=>{
+  const {run,sent}=fixture(t)
+  const outputSchema={type:'object',properties:{tasks:{type:'array',items:{type:'string'}}},required:['tasks'],additionalProperties:false}
+  await run({outputSchema})
+  const turn=sent.find(m=>m.method==='turn/start').params
+  assert.deepEqual(turn.outputSchema,outputSchema)
+  assert.equal(turn.sandboxPolicy.type,'readOnly')
+  assert.equal(turn.approvalPolicy,'never')
 })

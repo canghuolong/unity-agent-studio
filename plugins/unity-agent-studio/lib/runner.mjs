@@ -117,7 +117,7 @@ function skillRules(inventory, selected, existing, cwd) {
   return [...(existing || []), ...disabled];
 }
 
-function session({ cwd, prompt, image, writable, fullAccess = false, signal, onEvent, askUser, onSteer, probe = false, pipeline, renderSound, proposeKnowledge,
+function session({ cwd, prompt, image, writable, fullAccess = false, signal, onEvent, askUser, onSteer, outputSchema, probe = false, pipeline, renderSound, proposeKnowledge,
   model = '', effort = '', skills = [], mcp = [], instructions = '' }) {
   if (signal?.aborted) throw abortError();
   const hasPipeline = typeof pipeline === 'function';
@@ -304,7 +304,7 @@ function session({ cwd, prompt, image, writable, fullAccess = false, signal, onE
             input: [{ type: 'text', text: prompt, text_elements: [] },
               ...(image ? [{ type: 'image', url: image }] : []),
               ...skills.map(({ name, path }) => ({ type: 'skill', name, path }))],
-            approvalPolicy: 'never', sandboxPolicy: policy,
+            approvalPolicy: 'never', sandboxPolicy: policy, ...(outputSchema && { outputSchema }),
           });
         case 6:
           turnId = data.turn.id;
@@ -398,12 +398,12 @@ export async function checkCodex() {
 }
 
 export async function runCodex({ cwd, prompt, image, writable = false, fullAccess = false, signal, onEvent = () => {},
-  model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge, askUser, onSteer }) {
+  model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge, askUser, onSteer, outputSchema }) {
   if (!isAbsolute(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请选择有效的项目绝对路径。');
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('请输入任务内容。');
   if (typeof fullAccess !== 'boolean' || (fullAccess && writable !== true)) throw new Error('完全权限需要明确的可写任务授权。');
   if (image !== undefined && (writable || typeof image !== 'string' || image.length > 233000 ||
     !/^data:image\/(png|jpeg);base64,[\w+/]+={0,2}$/.test(image))) throw new Error('审图只接受只读任务中的本机截图。');
   return session({ cwd: resolve(cwd), prompt, image, writable: writable === true, fullAccess, signal, onEvent,
-    model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge, askUser, onSteer });
+    model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge, askUser, onSteer, outputSchema });
 }

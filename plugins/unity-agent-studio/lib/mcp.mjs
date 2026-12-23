@@ -64,7 +64,7 @@ function supportsApp(capabilities) {
 function summarize(state) {
   const roles = {};
   for (const role of roleIds) {
-    roles[role] = { running: 0, queued: 0, done: 0, failed: 0, stopped: 0 };
+    roles[role] = { running: 0, queued: 0, review: 0, done: 0, failed: 0, stopped: 0 };
   }
   for (const { role, status } of state.tasks) {
     if (Object.hasOwn(roles, role) && Object.hasOwn(roles[role], status)) roles[role][status]++;

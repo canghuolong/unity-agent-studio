@@ -29,7 +29,7 @@ export function ParallelBar({saving,sending,change,...props}){
         title={scope+'内允许不同角色的完全权限和只读任务并行。文件冲突只提醒，停用后已有任务会继续执行。'}
         onClick={()=>change(!enabled)}><i/>完全权限并行</button>
       <span>{saving?'保存中…':scope}</span>
-      <span className="parallel-count">{active.some(t=>t.team)?'团队协作中':active.some(t=>t.writable&&!t.fullAccess)?'普通写入中':active.length+' / '+taskLimit+' 运行中'}</span>
+      <span className="parallel-count">{active.some(t=>t.team)?'团队协作中':active.some(t=>t.writable&&!t.fullAccess)?'普通写入中':active.filter(t=>t.dispatchPhase!=='executing').length+' / '+taskLimit+' 运行中'}</span>
     </div>
     {note&&<div role="status" className="notice am-advice am-risk"><Info/><span>{note}</span></div>}
   </>

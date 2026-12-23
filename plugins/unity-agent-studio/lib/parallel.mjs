@@ -5,6 +5,9 @@ export function schedulingIssue(busy,{selected,team,writable,fullAccess},paralle
   if(!busy.length)return ''
   if(team||busy.some(t=>t.team))return '工作区忙，团队协作需要独占工作区，请等待当前任务结束。'
   if(busy.some(t=>selected.includes(t.role)))return '当前角色忙，每个角色一次只能执行一项任务。'
+  // A lead coordinating approved workers holds its role without a model turn.
+  busy=busy.filter(t=>(t.dispatchPhase||t.dispatch?.phase)!=='executing')
+  if(!busy.length)return ''
   if(busy.length+selected.length>taskLimit)return '当前工作区忙，最多同时运行 '+taskLimit+' 个角色，双人审图占两个名额。'
   if((writable&&!fullAccess)||busy.some(t=>t.writable&&!t.fullAccess))
     return '工作区忙，普通写入任务需要独占工作区，请等待当前任务结束。'
