@@ -27,7 +27,7 @@ export function stopSounds(except,rewind=true){
   }
 }
 
-function Player({clip,adjust,variant,sync,isSource}){
+function Player({clip,adjust,variant,sync,isSource,revise,singleEdit}){
   const audio=useRef(null)
   const [playing,toggle]=useState(false), [progress,seek]=useState(0),[error,fail]=useState('')
   useEffect(()=>{
@@ -56,12 +56,12 @@ function Player({clip,adjust,variant,sync,isSource}){
   const source=edit&&String.fromCharCode(65+edit.sourceIndex)
   return <div className={'sfx-track'+(isSource?' sfx-source':'')}>
     {variant&&<div className="between rv-take">
-      <strong>音效 {variant}
+      <strong>{singleEdit?'精修版':'音效 '+variant}
         {isSource&&<span className="sfx-origin">精修来源</span>}
         {edit&&<span className="sfx-origin" title={edit.sourceName}>精修自 {source}</span>}
       </strong>
-      {sync&&<button type="button" className="option on" title={'从头播放特效，同时试听音效 '+variant}
-        onClick={()=>play(true)}><Play/>联播 {variant}</button>}
+      {sync&&<button type="button" className="option on" title={'从头播放特效，同时试听'+(singleEdit?'精修版':'音效 '+variant)}
+        onClick={()=>play(true)}><Play/>联播 {singleEdit?'精修版':variant}</button>}
     </div>}
     <audio ref={audio} preload={variant?'auto':'metadata'} onPlay={()=>toggle(true)} onPause={()=>toggle(false)}
       onEnded={()=>seek(0)} onTimeUpdate={e=>seek(e.target.currentTime/(e.target.duration||1))}/>
@@ -85,6 +85,9 @@ function Player({clip,adjust,variant,sync,isSource}){
     </div>
     {edit&&<small className="sfx-proof">原件 {edit.sourceName} · 前 {edit.startMs} ms 保留
       {edit.toneHz>0?' · 泛音 '+edit.toneHz+' Hz':''}{edit.gainDb10?' · 尾音 '+edit.gainDb10/10+' dB':''}</small>}
+    {revise&&<button type="button" className="link rw-adjust" onClick={()=>{stopSounds();revise()}}>
+      <RotateCcw/>{edit?'基于精修版修改':'基于 '+variant+' 修改'}
+    </button>}
     {error&&<p className="warning" role="alert">{error}</p>}
   </div>
 }
@@ -136,14 +139,14 @@ export function SoundLab({path,go,initial,onClose}){
   </section>
 }
 
-export function SavedClip({t,index,adjust,variant,sync,isSource}){
+export function SavedClip({t,index,adjust,variant,sync,isSource,revise}){
   const [clip,put]=useState(null),[error,fail]=useState('')
   useEffect(()=>{
     let current=true
     rpc('audio.read',{path:t.path,id:t.id,index}).then(data=>{if(current)put(data)}).catch(e=>{if(current)fail(e.message)})
     return ()=>{current=false}
   },[t.id,t.path,index])
-  return clip?<Player clip={clip} adjust={adjust} variant={variant} sync={sync} isSource={isSource}/>:<p role={error?'alert':'status'}>{variant&&'音效 '+variant+' · '}{error||'正在读取 WAV…'}</p>
+  return clip?<Player clip={clip} adjust={adjust} variant={variant} sync={sync} isSource={isSource} revise={revise} singleEdit={!!clip.refinement&&t.audio?.length===1}/>:<p role={error?'alert':'status'}>{variant&&'音效 '+variant+' · '}{error||'正在读取 WAV…'}</p>
 }
 
 export function AudioResults({t,Sheet,go}){

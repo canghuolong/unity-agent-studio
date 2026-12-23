@@ -14,8 +14,7 @@ test('verify game capture and attach test evidence from review without changing 
   await w.open(w.a)
   const task=await w.run({prompt:'水晶运行验证'})
   await browserStudio(t,w,async({page,button,shot})=>{
-    await page.locator('.list button').filter({hasText:task.prompt}).first().click()
-    await button('待验收').first().click()
+    await page.locator('.desk-open').filter({hasText:task.prompt}).click()
     await page.getByText('Unity 编辑器验证',{exact:true}).first().click()
     assert.equal(events.length,0)
     await page.getByLabel('验证方式').selectOption('capture')

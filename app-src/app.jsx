@@ -1,20 +1,21 @@
 import React,{useState as use,useEffect as effect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
-import {LayoutGrid,BrainCircuit,Gamepad2,CodeXml,Palette,FlaskConical,ScanSearch,Box,FolderOpen,ChevronDown,ChevronRight,ArrowUp,Plus,Square,PanelLeft,Layers3,Clock3,GitBranch,WifiOff,RefreshCw,Check,Play,History,ClipboardList,Terminal,FileCode2,ShieldCheck,X,ArrowRight,UsersRound,ArrowUpRight,Unplug,FolderGit2,MonitorPlay,Copy,LoaderCircle,Sun,Moon,TriangleAlert,CircleCheck,LockKeyhole,ShieldAlert,FolderCog,Network,Info,ChevronLeft,CheckCheck} from 'lucide-react'
+import {BrainCircuit,Gamepad2,CodeXml,Palette,FlaskConical,ScanSearch,Box,FolderOpen,ChevronDown,ChevronRight,ArrowUp,Plus,Square,PanelLeft,Layers3,Clock3,GitBranch,WifiOff,RefreshCw,Check,ClipboardList,Terminal,FileCode2,ShieldCheck,X,ArrowRight,UsersRound,ArrowUpRight,Unplug,FolderGit2,MonitorPlay,Copy,LoaderCircle,Sun,Moon,TriangleAlert,CircleCheck,LockKeyhole,ShieldAlert,FolderCog,Network,Info,ChevronLeft,CheckCheck} from 'lucide-react'
+import {Navigation,Sections,Shortcuts,Directory,DeskInbox,NewTask,todoCount} from './desk'
 import {rpc,version} from './bridge'
 import {ReviewPanel,verdictNames} from './review'
 import {TaskSetup,InboxPage,Propose} from './workflow'
 import {AudioLines} from 'lucide-react'
 import {SoundLab,AudioResults} from './sound'
 import {Knowledge} from './knowledge'
-import {Projects,ProjectLinks,Records,shortName} from './projects'
-import {Settings2,SlidersHorizontal,BookOpen,ScrollText,Folders,Layers} from 'lucide-react'
+import {Projects,Records,shortName} from './projects'
+import {Settings2,Layers} from 'lucide-react'
 import {Agents,accessNames} from './agents'
 import {ParallelBar,FileWarnings} from './parallel'
 import {MemoryPage,MemoryTrace} from './memory'
 import {Workflows} from './workflows'
-import {PlanEditor,DispatchProgress,PendingPlans,DeliveryManifest} from './dispatch'
-import {ChatMode,ChatHistory,LiveReply,ChatInbox} from './conversation'
+import {PlanEditor,DispatchProgress,DeliveryManifest} from './dispatch'
+import {ChatMode,ChatHistory,LiveReply} from './conversation'
 import {ProjectRoles,catalogFor} from './custom-agents'
 const builtin={
   lead:['主控',BrainCircuit,'拆解需求，调度团队，整合交付','#7255d9','拆解角色技能系统的开发任务，列出依赖和验收标准。'],
@@ -59,7 +60,7 @@ function Progress({t}){
  {t.steps.length?<><div className="track"><div style={{width:100*count/t.steps.length+'%'}}/></div>
  <div className="steps">{t.steps.map((s,i)=><div key={i} className={cls('step',s.status,busy(t)&&'active')}><i>{s.status==='completed'&&<Check size={12}/>}</i>{s.step}</div>)}</div></>:<div className="hint">{t.question?'请在下方回答问题，Agent 收到回复后会继续。':busy(t)?'等待 Agent 返回计划，可在下方查看工作记录。':'这项任务没有单独的步骤计划。'}</div>}</div>
 }
-function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,reviewDraft,editReview}){
+function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,reviewDraft,editReview,launch}){
  const roles=React.useContext(ProjectRoles)
  const [copied,setCopied]=use(false),[proposing,propose]=use(false),[submitted,mark]=use(false)
  const finished=!sim&&t.status==='done'
@@ -92,7 +93,7 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,re
  </section>
  {tab!==3&&!!t.audio?.length&&<AudioResults t={t} go={go} Sheet={Sheet} key={t.id}/>}
  <section ref={output} className="card output"><div className="tabs">{(finished?[...tabs,'任务验收']:tabs).map((name,i)=><button className={cls(i===tab&&'selected')} key={name} onClick={i===3?openReview:()=>setTab(i)}>{name}{i===1&&t.diff&&<b/>}</button>)}{content&&<button className="icon" title="复制内容" onClick={async()=>{try{await navigator.clipboard.writeText(content);setCopied(true);setTimeout(()=>setCopied(false),1800)}catch{window.getSelection()?.selectAllChildren(document.querySelector('.output pre'))}}}>{copied?<Check/>:<Copy/>}</button>}</div>
- {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel data={sim?null:data} go={go} task={t} output={output} visible={tab===3} observe={observe} Sheet={Sheet} draft={reviewDraft} edit={editReview} changed={changed} retry={retry}/>}</div>}
+ {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel launch={launch} data={sim?null:data} go={go} task={t} output={output} visible={tab===3} observe={observe} Sheet={Sheet} draft={reviewDraft} edit={editReview} changed={changed} retry={retry}/>}</div>}
  {tab===3&&finished?null:tab===0?<div className="logs">{t.logs.slice().reverse().map((line,i)=><div key={i}><time>{time(line.at)}</time><i/><div className="chat-line">{line.text}
    {!sim&&!t.local&&!t.question&&(!busy(t)||t.canSteer)&&!line.text.startsWith('等待回复 · ')&&(line.commentary||/[?？]$/.test(line.text.trim()))&&
     <button className="link chat-quote" aria-label="引用工作记录并回复" onClick={()=>quote(line.text)}>回复</button>}
@@ -123,7 +124,9 @@ function Project({data,close,update}){
 function App(){
  const [live,setLive]=use(null),[demo,setDemo]=use(false),[page,setPage]=use('home'),[id,select]=use(null),[item,setItem]=use(null),[tab,setTab]=use(0)
  const [modal,show]=use(''),[error,fail]=use(''),[drawer,toggle]=use(false),[dark,theme]=use(false),[sending,wait]=use(false)
+ const [routes,choose]=use({}),[landing,land]=use(''),[filter,setFilter]=use({kind:'',offset:0})
  const [savingParallel,setSavingParallel]=use(false)
+ const [restricted,restrict]=use({})
  const [destinations,remember]=use({}),[replyDrafts,holdReply]=use({})
  const [planning,plan]=use(false),[planDrafts,keepPlans]=use({})
  const [taskSetup,setSetup]=use({}),[includeAudio,addAudio]=use(false),[soundChoices,selectSound]=use({})
@@ -132,10 +135,12 @@ function App(){
  const [managed,setManaged]=use('lead'),[globalMode,setGlobal]=use(false)
  const [agentDrafts,holdAgents]=use({}),[docDrafts,holdDocs]=use({}),[reviews,holdReviews]=use({})
  const data=demo?sample:live,roles=catalogFor(builtin,data?.customAgents)
- const ids=Object.keys(roles),role=ids.includes(page)?page:'lead'
+ const ids=Object.keys(roles),currentPath=live?.path||'',global=!currentPath||globalMode
  const visible=ids.filter(id=>builtinIds.includes(id)||data?.agents?.[id])
- const archived=ids.includes(page)&&!visible.includes(role)
- const currentPath=live?.path||'', global=!currentPath||globalMode
+ const creating=page==='create'
+ const route=routes[currentPath]||'lead'
+ const role=ids.includes(page)?page:creating&&ids.includes(route)?route:'lead'
+ const archived=(ids.includes(page)||creating)&&!visible.includes(role)
  const bucket=global?'global':currentPath
  const roster=global?builtin:Object.fromEntries(visible.map(k=>[k,roles[k]]))
  const editing=Object.hasOwn(roster,managed)?managed:'lead'
@@ -193,10 +198,20 @@ function App(){
  const selectable=!!detail&&!demo&&!reviewing&&!busy(detail)&&!detail.local
  const destination=destinations[roleKey]
  const followId=selectable&&destination?.id===detail.id&&destination.follow?detail.id:''
- const freshKey=JSON.stringify([currentPath,role,''])
+ const freshKey=JSON.stringify([currentPath,role,creating&&(planning||team)?route:''])
  const inputKey=followId?JSON.stringify([currentPath,role,followId]):freshKey
  const makeSound=soundChoices[inputKey]??(followId?(detail.renderAudio??!!detail.audio?.length):true)
  const setSound=(value,key=inputKey)=>selectSound(old=>({...old,[key]:value}))
+ // Only a deliberate read-only restriction follows the unsent draft.
+ // Switching the project or recipient never copies a write grant.
+ function keepReadOnly(enabled){
+   restrict(old=>{
+     const next={...old}
+     if(enabled)next[inputKey]=true
+     else delete next[inputKey]
+     return next
+   })
+ }
  const settingsFor=(group,audio,key=inputKey)=>JSON.stringify([key,group,audio])
  const settingsKey=settingsFor(planning?'plan':team,includeAudio)
  const runOptions=taskSetup[settingsKey]||(followId&&detail.knowledgeIds?{knowledgeIds:detail.knowledgeIds}:{})
@@ -229,20 +244,30 @@ function App(){
     el?.focus();el?.setSelectionRange(value.length,value.length)
   })
  }
- const setProject=d=>{epoch.current++;setLive(d);select(null);setItem(null);setGlobal(false);go('home')}
+ const setProject=d=>{epoch.current++;setLive(d);select(null);setItem(null);setGlobal(false);setFilter({kind:'',offset:0});go('home')}
  function changeMode(follow){
   if(!selectable||!!followId===follow)return
   remember(old=>({...old,[roleKey]:{id:detail.id,follow}}))
   select(detail.id);fail('');allow(null);plan(false);group(false);addAudio(false)
  }
- function go(p,newID=null,fresh=false){
+ function savePins({pins}){
+   epoch.current++
+   setLive(prev=>prev?.path===currentPath?{...prev,desk:{...prev.desk,pins}}:prev)
+ }
+ function selectRoute(key){
+   choose(old=>({...old,[currentPath]:key}))
+   plan(key==='plan');group(key==='team');addAudio(false);allow(null);fail('')
+   requestAnimationFrame(()=>input.current?.focus())
+ }
+ function go(p,newID=null,fresh=false,intent=''){
   if(ids.includes(p)&&!demo){
     const key=JSON.stringify([currentPath,p])
     const target=newID||tasks.find(t=>t.role===p&&t.awaitingReply)?.id||tasks.find(t=>t.role===p&&busy(t)&&(!t.parent||t.dispatched))?.id||(p==='lead'&&!fresh&&data.pendingPlans?.[0]?.id)
     if(target||fresh)remember(old=>({...old,[key]:{id:target||null,follow:!!target}}))
     newID=target||(!fresh&&destinations[key]?.id)||null
   }
-  setPage(p);select(newID);setTab(0);toggle(false);show('');fail('');allow(null);plan(false);group(false);addAudio(false)
+  land(intent);setPage(p);select(p==='create'?null:newID);setTab(0);toggle(false);show('');fail('');allow(null);plan(false);group(false);addAudio(false)
+  if(p==='create')selectRoute(newID||(['plan','team',...visible].includes(route)?route:'lead'))
   main.current?.scrollTo(0,0)
  }
  async function poll(){
@@ -266,7 +291,11 @@ function App(){
   const fn=()=>{if(!document.hidden)poll()};document.addEventListener('visibilitychange',fn)
   return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',fn)}
  },[demo,focus,live?.path,!!detail,!!active.length])
- effect(()=>{if(focus&&detail?.status==='done'&&detail.result)setTab(2)},[focus,detail?.status])
+ effect(()=>{
+  if(!focus||!detail)return
+  if(detail.status==='done')setTab(['review','compare','source'].includes(landing)?3:detail.result?2:0)
+  if(landing==='reply'&&detail.question)document.getElementById('reply-0')?.focus()
+ },[focus,detail?.status,landing,detail?.question?.id])
  effect(()=>{if(coordinating||reviewing)main.current?.scrollTo(0,0)},[focus,coordinating,reviewing])
  async function refresh(){
   spin(true);fail('')
@@ -288,7 +317,7 @@ function App(){
   }catch(e){fail(e.message)}finally{setSavingParallel(false)}
  }
  async function submit(confirmed=false){
-  if(!draft.trim()||sending||savingParallel||demo)return
+  if(!draft.trim()||sending||savingParallel||demo||archived)return
   if(confirmed&&approval.current!==approvalKey){show('');fail('任务、角色权限或项目已变化，请重新核对后发送。');return}
   if(write&&!canWrite){show('');return}
   if(!confirmed&&((write&&!fullAccess)||team||runOptions.visual)){approval.current=approvalKey;show('confirm');return}
@@ -297,7 +326,7 @@ function App(){
   try{
    const {criteria,verifyEntries,knowledgeIds,learn,visual,independent}=runOptions
    const r=await rpc('start',{path:data.path,continueFrom:followId||undefined,criteria,verifyEntries,knowledgeIds,useMemory:runOptions.useMemory??!!data.memorySettings?.recall,plan:planning,learn:!planning&&learn,visual:visual?.base64,independent,confirmImage:!!visual&&confirmed,includeAudio:team&&includeAudio,renderAudio:makeSound,contextRevision:runOptions.contextRevision??data.context?.revision,contextToken:runOptions.contextToken??data.context?.token,role,prompt:draft,team,writable:write,fullAccess,revisions:data.agents?Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision])):undefined,branch:write?data.project?.git?.branch:undefined})
-   epoch.current++;text('');setOptions({});setSound(undefined);go(role,r.id)
+   epoch.current++;text('');setOptions({});setSound(undefined);keepReadOnly(false);go(role,r.id)
   }catch(e){fail(e.message)}finally{wait(false)}
  }
  async function stop(){
@@ -310,16 +339,23 @@ function App(){
  const knowledgeIssue=data.context?.error||data.context?.issues?.[0]
  const single=!demo&&!team&&!planning&&!runOptions.visual
  const configuredFull=single&&settings?.access==='full'
- const fullAccess=configuredFull&&(grant===null?(!followId||!!detail.fullAccess):grant)
+ const fullAccess=configuredFull&&(grant===null?(!restricted[inputKey]&&(!followId||!!detail.fullAccess)):grant)
  const write=fullAccess||(single&&eligible&&grant===true)
  const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
  const approvalKey=JSON.stringify([data.path,role,followId,settings?.revision,project?.git?.branch,fullAccess,write,team,planning,includeAudio,makeSound,!!runOptions.visual,runOptions.useMemory??data.memorySettings?.recall,draft])
  const openProject=()=>{if(!demo){toggle(false);show('project')}}
- const heading=({projects:'项目管理',knowledge:'项目知识库',workflows:'工作流模板',memory:'项目记忆',inbox:'知识审核',rules:'开发规范'})[page]||(page==='agents'?'Agent 管理':page==='home'?'团队总览':page==='history'?'任务记录':page==='git'?'项目变更':'Unity '+roles[role][0]+' Agent')
- const recent=tasks.filter(t=>!t.parent)
+ const heading=({home:'工作台',create:'新任务',projects:'项目管理',knowledge:'项目知识库',workflows:'工作流模板',memory:'项目记忆',inbox:'知识审核',rules:'开发规范',agents:'Agent 管理',history:'任务记录',git:'项目变更'})[page]||'Unity '+roles[role][0]+' Agent'
+ const recent=tasks.filter(t=>!t.parent&&!busy(t)&&t.status!=='review'&&(t.status!=='done'||(t.verdict&&t.verdict!=='pending')))
+ const pins=(data.desk?.pins||[]).filter(k=>visible.includes(k))
+ const scope=currentPath&&settings?.access!=='isolated'?data.path:data.scratch||'独立目录'
+ const mode=fullAccess?'完全权限':write?'项目写入':settings?.access==='isolated'?'独立目录':'只读'
+ const underway=active.filter(t=>!t.awaitingReply)
+ const running=underway.filter(t=>t.dispatchPhase!=='executing')
+ function move(next){setDemo(false);if(next==='agents')manage(managed);else go(next)}
  function updateVerdict(verdict){
    setItem(prev=>prev?.id===focus?{...prev,verdict}:prev)
    setLive(prev=>prev?.path===currentPath?{...prev,tasks:prev.tasks.map(x=>x.id===focus?{...x,verdict}:x)}:prev)
+   void poll()
  }
  function retryTask(record){
    const criteria=detail.dispatch?.criteria||record.criteria.filter(c=>!c.entryId).map(c=>c.label)
@@ -356,12 +392,12 @@ function App(){
   <textarea ref={input} placeholder={planning?'描述整体目标、交付物和限制…':followId?'继续和'+roles[role][0]+' Agent 对话…':'给'+roles[role][0]+' Agent 分配任务…'} maxLength={6000} value={draft} disabled={sending} rows={2} onChange={e=>text(e.target.value)}
    onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
   <div className="between"><div className="row choices"><span className={cls('subtle',fullAccess&&'am-risk')} title={fullAccess?[data.path||data.scratch,project?.git?.reason].filter(Boolean).join('\n'):undefined}>{fullAccess?<ShieldAlert/>:<LockKeyhole/>}{fullAccess?'完全权限':write?'项目写入':settings?.access==='isolated'?'独立目录':'只读'}</span>
-   {role==='lead'&&<button className={cls('option',planning&&'on')} aria-pressed={planning} onClick={()=>{allow(false);plan(!planning);group(false);addAudio(false)}} title="先审清单，再按权限派发，最后主控汇总"><Network/>主控任务派发</button>}
-   {role==='lead'&&!followId&&<button className={cls('option',team&&'on')} onClick={()=>{allow(false);plan(false);group(!team);addAudio(false)}} title="5 个阶段，默认 7 次 Codex，可选音效"><UsersRound/>{team?'团队协作 · '+(includeAudio?8:7)+' 次':'团队协作'}{team&&<Check/>}</button>}
+   {!creating&&role==='lead'&&<button className={cls('option',planning&&'on')} aria-pressed={planning} onClick={()=>{allow(false);plan(!planning);group(false);addAudio(false)}} title="先审清单，再按权限派发，最后主控汇总"><Network/>主控任务派发</button>}
+   {!creating&&role==='lead'&&!followId&&<button className={cls('option',team&&'on')} onClick={()=>{allow(false);plan(false);group(!team);addAudio(false)}} title="5 个阶段，默认 7 次 Codex，可选音效"><UsersRound/>{team?'团队协作 · '+(includeAudio?8:7)+' 次':'团队协作'}{team&&<Check/>}</button>}
    {team&&<button className={cls('option',includeAudio&&'on')} aria-pressed={includeAudio} onClick={()=>addAudio(!includeAudio)}><AudioLines/>含音效{includeAudio&&<Check/>}</button>}
    {role==='audio'&&<button className={cls('option',makeSound&&'on')} aria-pressed={makeSound} onClick={()=>setSound(!makeSound)} title="控制本次是否启用工作台合成器，文件访问以权限标记为准"><AudioLines/>{makeSound?'生成 WAV':write?'不合成 WAV':'仅咨询'}</button>}
    <button aria-label="知识与验收" className={cls('option',Object.keys(runOptions).length&&'on')} onClick={()=>show('setup')}><ClipboardList/>知识与验收{currentPath&&settings?.access!=='isolated'&&!runOptions.independent&&(runOptions.useMemory??data.memorySettings?.recall)&&' · 记忆'}{runOptions.criteria?.length>0&&' · '+runOptions.criteria.length}{runOptions.learn&&<Check/>}{runOptions.visual&&(runOptions.independent?' · 双人审图':' · 已选图')}</button>
-   {configuredFull&&<button className="option" onClick={()=>{allow(!fullAccess);fail('')}}>{fullAccess?'仅本次只读':'恢复完全权限'}</button>}
+   {configuredFull&&<button className="option" onClick={()=>{keepReadOnly(fullAccess);allow(!fullAccess);fail('')}}>{fullAccess?'仅本次只读':'恢复完全权限'}</button>}
    {eligible&&single&&<button className={cls('option',write&&'on')} onClick={()=>canWrite?allow(!write):openProject()} title={canWrite?'本次允许修改项目文件':project?.git?.reason||'请先连接 Unity 项目'}><FileCode2/>{write?'取消写入':canWrite?'允许写入':project?'查看写入条件':'连接项目'}</button>}
    </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||sending||savingParallel||!data.codex.available||!!data.issue||(write&&!canWrite)} onClick={()=>submit()}>{sending?'提交中':planning?'生成派发清单':'发送'}<ArrowUp size={16}/></button></div>
  </div>
@@ -370,27 +406,23 @@ function App(){
  <aside>
   <div className="brand"><Logo/><strong>Agent 工作台<small>UNITY STUDIO · {version}</small></strong></div>
   <button className="project" title={data.path||undefined} onClick={openProject} disabled={demo}><FolderOpen/><span>{projectName(project)||(data.path?'项目不可用':'独立空间')}</span><ChevronDown size={15}/></button>
-  <nav>
-   <button className={page==='projects'?'current':''} onClick={()=>{setDemo(false);go('projects')}}><Folders/>项目管理</button>
-   <button className={page==='home'?'current':''} onClick={()=>demo?simulate(false):go('home')}><LayoutGrid/>团队总览</button>
-   <button className={page==='agents'?'current':''} onClick={()=>manage(managed)}><SlidersHorizontal/>Agent 管理</button>
-   <div className="caption">Agent 团队</div>
-   {visible.map(k=><div className={'role-slot'+(page===k?' current':'')} key={k}><button onClick={()=>{if(demo&&k!=='code')setDemo(false);go(k)}}><Icon role={k} size={16}/><span className="ca-label" title={roles[k][0]+' Agent'}>{roles[k][0]} Agent</span><Status dot value={statusOf(tasks.find(t=>t.role===k&&t.awaitingReply)||tasks.find(t=>t.role===k&&busy(t)))}/></button>
-   <button className="icon" title={'编辑'+roles[k][0]+' Agent'} aria-label={'编辑'+roles[k][0]+' Agent'} onClick={()=>manage(k)}><Settings2/></button></div>)}
-   <div className="caption">项目</div>
-   <button className={page==='workflows'?'current':''} onClick={()=>{setDemo(false);go('workflows')}}><Network/>工作流模板</button>
-   <button className={page==='memory'?'current':''} onClick={()=>{setDemo(false);go('memory')}}><BrainCircuit/>项目记忆</button>
-   <button className={page==='knowledge'||page==='inbox'?'current':''} onClick={()=>{setDemo(false);go('knowledge')}}><BookOpen/>项目知识库{!!data.candidateCount&&<b className="wf-badge" title="待审核">{data.candidateCount}</b>}{docDraft&&<i className="ws-unsaved"/>}</button>
-   <button className={page==='rules'?'current':''} onClick={()=>{setDemo(false);go('rules')}}><ScrollText/>开发规范</button>
-   <button className={page==='history'?'current':''} onClick={()=>{setDemo(false);go('history')}}><History/>任务记录</button>
-   <button className={page==='git'?'current':''} onClick={()=>{setDemo(false);go('git')}}><GitBranch/>项目变更</button>
-  </nav>
-  <div className="foot"><button onClick={()=>manage(managed,true)}><Layers/>全局 Agent 模板</button>{!demo&&<button onClick={()=>simulate(true)}><MonitorPlay/>查看示例<ArrowUpRight size={14}/></button>}
-  <button onClick={openProject} disabled={demo}><FolderCog/>项目与连接</button>
-  <div className="connection"><i className={data.codex.available?'green':''}/>Codex {data.codex.available?'本机就绪':'未就绪'}</div></div>
+  <Navigation data={data} page={page} move={move} active={running.length} hasDraft={!!docDraft}/>
+  {!demo&&<Shortcuts {...{roles,pins,Icon,manage}} current={creating||ids.includes(page)?role:''} create={k=>go('create',k)}
+    open={()=>{toggle(false);show('directory')}}
+    indicators={k=><Status dot value={statusOf(tasks.find(t=>t.role===k&&t.awaitingReply)||tasks.find(t=>t.role===k&&busy(t)))}/>}/>}
+  <div className="foot"><button onClick={openProject} disabled={demo}><FolderCog/>项目与连接</button>
+    <div className="connection"><i className={data.codex.available?'green':''}/>Codex {data.codex.available?'本机就绪':'未就绪'}</div>
+  </div>
  </aside>
  <div className="workspace">
-  <header><button className="icon menu" title="切换侧栏" onClick={()=>toggle(!drawer)}><PanelLeft/></button><div className="row crumb"><Layers3/>{heading}{ids.includes(page)&&<Status value={statusOf(detail||current)}/>}</div>
+  <header className={ids.includes(page)?'desk-role-head':''}><button className="icon menu" title="切换侧栏" onClick={()=>toggle(!drawer)}><PanelLeft/></button><div className="row crumb"><Layers3/>{heading}{ids.includes(page)&&<Status value={statusOf(detail||current)}/>}</div>
+   {!demo&&<div className="desk-context">
+     <button className="desk-switch" title={data.path||'切换项目'} aria-label="切换项目" onClick={openProject}><FolderOpen/><span>{projectName(project)||'独立空间'}</span><ChevronDown/></button>
+     {(creating||ids.includes(page))&&!archived&&<span className={'desk-access'+((busy(detail)?detail.fullAccess:fullAccess&&!reviewing&&!coordinating)?' am-risk':'')} title={scope}>
+       {fullAccess?<ShieldAlert/>:<LockKeyhole/>}{busy(detail)?detail.fullAccess?'完全权限':detail.writable?'项目写入':'只读':reviewing||coordinating?'主控只读':mode}
+     </span>}
+     {page!=='home'&&todoCount(data)>0&&<button className="desk-back" onClick={()=>go('home')}>待办 {todoCount(data)}</button>}
+   </div>}
    <div className="tools">{demo?<button className="primary" onClick={()=>simulate(false)}>退出示例</button>:<>
     {ids.includes(page)&&!archived&&<button className="icon" title={'编辑当前 Agent'} onClick={()=>manage(role)}><Settings2/></button>}
     <button className="connection" title={data.unity.detail} onClick={openProject}><i className={data.unity.matched?'green':''}/>Unity CLI {data.unity.matched?'已连接':data.unity.online&&!data.path&&data.unity.count?data.unity.count+' 个编辑器':data.unity.online?'待匹配':'未连接'}</button>
@@ -399,45 +431,62 @@ function App(){
   </header>
   <main ref={main}><div className="inner">
    {demo&&<div className="notice"><Info/>交互示例 · 使用虚构进度和文件，未调用 Unity CLI 或启动任务。</div>}
-   {!demo&&currentPath&&knowledgeIssue&&(page==='home'||ids.includes(page))&&<div role="alert" className="notice warning kb-alert">
+   {!demo&&currentPath&&knowledgeIssue&&(page==='home'||creating||ids.includes(page))&&<div role="alert" className="notice warning kb-alert">
      <TriangleAlert/><span>{knowledgeIssue}</span><button className="link" onClick={()=>go('knowledge')}>检查知识库</button>
    </div>}
    {(error||data.issue||!data.codex.available)&&<div className="notice warning"><TriangleAlert/>{error||data.issue||data.codex.detail||'请检查 Codex 登录状态'}<button className="icon" title="关闭" onClick={()=>fail('')}><X/></button></div>}
-   {!demo&&<PendingPlans plans={(data.pendingPlans||[]).filter(t=>t.id!==focus)} go={go}/>}
-   {!demo&&<ChatInbox items={tasks.filter(t=>t.awaitingReply&&t.id!==focus)} roles={roles} go={go}/>}
+   {!demo&&<Sections data={data} page={page} go={go}/>}
+   {page==='agents'&&<><div className="desk-config"><button className="link" onClick={()=>manage(managed,true)}><Layers/>全局 Agent 模板</button>
+     <button className="link" onClick={openProject}><FolderCog/>项目与连接</button>
+     <button className="link" onClick={()=>simulate(true)}><MonitorPlay/>查看示例</button></div>
+    <details className="card desk-policy">
+      <summary>并行设置</summary>
+      <ParallelBar data={data} active={active} live saving={savingParallel} sending={sending} change={changeParallel}/>
+      <p>仅适用于当前{currentPath?'项目':'独立空间'}。不同角色可同时以完全权限或只读方式执行。可能改动同一文件时会提醒，普通写入仍需独占工作区。</p>
+    </details></>}
    {page==='projects'?<Projects key={currentPath} data={data} openProject={openProject} update={setProject} go={go} manage={manage} hasDraft={!!docDraft}/>
    :page==='memory'?<MemoryPage key={JSON.stringify([currentPath,id])} {...{data,roles,go,openProject,Sheet}} source={id} sync={syncMemory}/>
    :page==='workflows'?<Workflows key={currentPath} {...{data,Icon,go,openProject}}/>
    :page==='knowledge'||page==='rules'||page==='inbox'?<>
-    <div className="ws-doc-tabs"><button aria-pressed={page==='knowledge'} onClick={()=>go('knowledge')}><BookOpen/>项目知识库</button>{currentPath&&<button aria-pressed={page==='inbox'} onClick={()=>go('inbox')}><CheckCheck/>待审核{data.candidateCount?' · '+data.candidateCount:''}</button>}<button aria-pressed={page==='rules'} onClick={()=>go('rules')}><ScrollText/>开发规范</button></div>
     {page==='inbox'?<InboxPage initialId={id} path={currentPath} key={currentPath} Sheet={Sheet} go={go} dirty={!!docDraft} apply={applyDocs} count={countInbox}/>:<Knowledge path={currentPath} projectName={shortName(currentPath)} kind={page} summary={data.context} openProject={openProject} Sheet={Sheet} draft={docDraft} setDraft={setDocDraft} onSaved={applyDocs}/>}
    </>:page==='agents'?<Agents key={JSON.stringify([currentPath,bucket,visible])} items={data.customAgents||[]} applyRoster={applyRoster} path={currentPath} projectName={shortName(currentPath)} global={global} setGlobal={setGlobal}
-    role={editing} allRoles={roster} Icon={Icon} Sheet={Sheet} selectRole={setManaged} meta={global?data.templates:data.agents} apply={applyAgents} drafts={drafts} setDrafts={setDrafts} goRole={()=>go(editing,null,true)} online={data.unity.matched} openProject={openProject}/>:page==='home'?<>
-    <div className="between title ws-title"><div><h1>团队总览</h1><p>{shortName(currentPath)} <em/> {visible.length} 个 Agent <em/> {active.filter(t=>t.dispatchPhase!=='executing').length} 项运行中</p></div>
-     <button className="outline" onClick={()=>go('projects')}><FolderCog/>项目管理</button></div>
-    {currentPath?<ProjectLinks data={data} manage={manage} go={go} hasDraft={!!docDraft}/>:<button className="ws-connect" onClick={openProject}><FolderOpen/><span>连接项目</span><small>载入独立的 Agent 配置、资料与历史</small><ChevronRight/></button>}
+    role={editing} allRoles={roster} Icon={Icon} Sheet={Sheet} selectRole={setManaged} meta={global?data.templates:data.agents} apply={applyAgents} drafts={drafts} setDrafts={setDrafts} goRole={()=>go('create',editing)} online={data.unity.matched} openProject={openProject}/>:page==='home'?<>
     {warning&&<div className="notice am-risk parallel-warning" role="status"><TriangleAlert/>
       <span>文件冲突提醒 · {roles[warning.role][0]}和{roles[warning.conflicts[0].role][0]} Agent 可能同时修改 {warning.conflicts[0].path}</span>
       <button className="link" onClick={()=>go(warning.role)}>查看任务</button>
     </div>}
-    <section className="hero"><div className="row"><Icon role="lead" size={21}/><h3>给主控 Agent 分配任务</h3></div>
-     {Composer}
-     <div className="examples">{currentPath&&<button onClick={()=>go('workflows')}><Network/>从模板开始</button>}<button onClick={()=>{text(roles.lead[4]);input.current?.focus()}}><Plus/>拆解技能系统</button><button onClick={()=>simulate(true)}><Play/>预览工作流程</button></div>
-    </section>
-    <div className="between section-title"><h3>团队成员</h3><button className="link" onClick={()=>manage(managed)}><SlidersHorizontal/>Agent 管理<ChevronRight/></button></div>
-    <div className="grid">{visible.map(k=>{
-      const last=tasks.find(t=>t.role===k&&busy(t))
-      return <button key={k} className="card member" onClick={()=>go(k)}><div className="between"><Icon role={k}/><Status value={statusOf(last)}/></div><strong>{roles[k][0]} Agent <ArrowUpRight/></strong><small>{last?.prompt||roles[k][2]}</small></button>
-    })}</div>
-    {recent.length>0&&<><div className="between section-title"><h3>最近任务</h3><button className="link" onClick={()=>go('history')}>查看全部<ChevronRight/></button></div><TaskList items={recent.slice(0,5)}/></>}
-   </>:page==='history'?<Records key={currentPath} data={data} roles={roles} TaskList={TaskList} go={go}/>:page==='git'?<>
+    <DeskInbox key={currentPath} {...{data,roles,go,filter,setFilter,time}}/>
+    {!currentPath&&<button className="ws-connect" onClick={openProject}><FolderOpen/><span>连接项目</span><small>载入独立的 Agent 配置、资料与历史</small><ChevronRight/></button>}
+    {underway.length>0&&<><div className="between section-title"><h3>进行中</h3><small>{running.length} 项执行中</small></div><TaskList items={underway}/></>}
+    <div className="between section-title"><h3>常用操作</h3>
+      <button className="link" onClick={()=>go('history')}>全部任务<ChevronRight/></button></div>
+    <div className="desk-quick">
+      <button className="card" onClick={()=>go('create','plan')}><Network/>主控拆解</button>
+      {pins.map(k=><button className="card desk-mobile-pin" key={k} onClick={()=>go('create',k)}><Icon role={k} size={17}/>{roles[k][0]} Agent<ArrowUpRight/></button>)}
+      <button className="card" onClick={()=>show('directory')}><UsersRound/>更多角色</button>
+      <button className="card" onClick={()=>show('sound')}><AudioLines/>本机合成</button>
+      {currentPath&&<button className="card" onClick={()=>go('workflows')}><Layers/>从模板开始</button>}
+    </div>
+    {recent.length>0&&<><div className="between section-title"><h3>最近处理</h3></div><TaskList items={recent.slice(0,4)}/></>}
+   </>:creating?<NewTask {...{roles,visible,role,route,Icon,go}} folder={scope} disabled={sending} select={selectRoute}>
+     {archived?<p className="warning">此角色已归档，请重新选择。</p>:<>
+       {Composer}
+       <div className="examples">
+        {!draft&&<button onClick={()=>{text(roles[role][4]);input.current?.focus()}}><Plus/>填入示例</button>}
+        {role==='audio'&&<button onClick={()=>show('sound')}><AudioLines/>本机合成</button>}
+        {currentPath&&<button onClick={()=>go('workflows')}><Network/>从模板开始</button>}
+        <button onClick={()=>manage(role)}><Settings2/>角色配置</button>
+       </div>
+       <small>新对话 · 不带入旧消息 · {data.platform==='darwin'?'⌘':'Ctrl'} + Enter 发送</small>
+     </>}
+   </NewTask>:page==='history'?<Records key={currentPath} data={data} roles={roles} TaskList={TaskList} go={go}/>:page==='git'?<>
     <div className="between title"><div><h1>项目变更</h1><p>{projectName(project)||'独立空间'}</p></div><button className="outline" onClick={openProject}><FolderOpen/>{project?'切换项目':'连接项目'}</button></div>
     {project?<section className="card task"><h3><GitBranch/>{project.git.branch||'无分支'}</h3><p>{project.git.reason||'工作区干净'} · {project.forceText?'Force Text':'未确认 Force Text'}</p>
     {project.git.files.length>0&&<pre>{project.git.files.join('\n')}</pre>}</section>:<div className="card empty"><FolderGit2/>连接 Unity 项目后可查看 Git 状态</div>}
     <div className="between section-title"><h3>允许写入的任务</h3></div><TaskList items={tasks.filter(t=>t.writable)}/>
    </>:<>
     {reviewing?<PlanEditor Sheet={Sheet} key={detail.id} task={detail} data={data} draft={planDrafts[reviewKey]} edit={editPlan}
-      refresh={refreshChat} parallel={{active,saving:savingParallel,change:changeParallel}} Icon={Icon}/>:detail?<Details key={detail.id} data={data} quote={quote} reviewDraft={reviews[reviewKey]} editReview={editReview} changed={updateVerdict} retry={retryTask} Sheet={Sheet} t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:role==='audio'?<SoundLab key={currentPath} path={currentPath} go={go}/>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
+      refresh={refreshChat} parallel={{active,saving:savingParallel,change:changeParallel}} Icon={Icon}/>:detail?<Details launch={landing} key={detail.id} data={data} quote={quote} reviewDraft={reviews[reviewKey]} editReview={editReview} changed={updateVerdict} retry={retryTask} Sheet={Sheet} t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:role==='audio'?<SoundLab key={currentPath} path={currentPath} go={go}/>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
     <button className="suggest" onClick={()=>{text(roles[role][4]);input.current?.focus()}}>{roles[role][4]}<ArrowUpRight/></button>
     {role==='code'&&<button className="link" onClick={()=>simulate(true)}><MonitorPlay/>预览技能系统开发示例</button>}</div>}
     {!demo&&detail&&!detail.local&&<ChatHistory key={'history'+detail.id} task={detail} roleName={roles[role][0]} go={go}/>}
@@ -457,6 +506,7 @@ function App(){
    </>}
   </div></main>
  </div>
+ {modal==='directory'&&<Sheet title="全部角色" onClose={()=>show('')}><Directory {...{data,roles,visible,pins,Icon,go,manage}} save={savePins}/></Sheet>}
  {modal==='setup'&&<TaskSetup prompt={draft} data={data} role={role} planning={planning} following={!!followId} team={team} includeAudio={includeAudio} options={runOptions}
   close={()=>show('')} Sheet={Sheet} apply={value=>{if(value.visual)allow(false);setOptions(value);show('')}}/>}
  {modal==='sound'&&<Sheet title="新建音效" onClose={()=>show('')}><SoundLab path={currentPath} go={go}/></Sheet>}

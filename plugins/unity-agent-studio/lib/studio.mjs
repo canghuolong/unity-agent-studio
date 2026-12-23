@@ -17,6 +17,7 @@ import { createInbox, forRole, selectKnowledge } from './knowledge.mjs'
 import { synth, soundBank, temporarySounds, audioTurn } from './sound.mjs'
 import { createContext } from './context.mjs'
 import {projectMemory} from './memory.mjs'
+import {createDesk} from './desk.mjs'
 import {createWorkflows} from './workflows.mjs'
 import {customAgents} from './custom-agents.mjs'
 import { createProfiles } from './profiles.mjs'
@@ -84,6 +85,7 @@ export function createStudio(dataDir, services={}) {
     }
     return result
   }
+  const desk=createDesk(db,detail)
   const editions=createVersions(db,detail)
   const editor=editorJobs({verify:services.verifyEditor,checkPath,
     get:p=>acceptance.dispatch('acceptance.get',detail(p.id),{},save),
@@ -149,7 +151,7 @@ export function createStudio(dataDir, services={}) {
     }]))
   }
   let project=null, unity={online:false,matched:false,detail:'正在通过 Unity CLI 检测编辑器'}, codex={available:false,detail:'正在检测 Codex'}, issue='', switching=false
-  function save(t){t.updated=Date.now();persist.run(t.id,t.path,t.created,JSON.stringify(t))}
+  function save(t){t.updated=Date.now();persist.run(t.id,t.path,t.created,JSON.stringify(t));desk.changed(t)}
   for(const {body} of db.prepare("SELECT body FROM tasks WHERE json_extract(body,'$.status') IN ('running','queued')").all()){
     const t=JSON.parse(body);t.status='stopped';delete t.question
     if(t.dispatch){
@@ -183,7 +185,7 @@ export function createStudio(dataDir, services={}) {
     const parallelRuns=[...running.values()].filter(r=>r.targets&&active(r.t)).map(({t,targets})=>({
       role:t.role,files:[...targets.values()],conflicts:t.conflicts||[]
     }))
-    return {version:manifest.version,pendingPlans:pendingPlans.all(path).map(brief),parallelFullAccess:parallelEnabled(),parallelRuns,fullAccessUsed:!!usedFull.get(path),...(!path&&{scratch}),...(services.development&&{development:true}),platform:process.platform,arch:process.arch,agents:summaries(profiles),customAgents:custom.list(path),templates:summaries(templates),
+    return {version:manifest.version,desk:desk.summary(path,profiles),pendingPlans:pendingPlans.all(path).map(brief),parallelFullAccess:parallelEnabled(),parallelRuns,fullAccessUsed:!!usedFull.get(path),...(!path&&{scratch}),...(services.development&&{development:true}),platform:process.platform,arch:process.arch,agents:summaries(profiles),customAgents:custom.list(path),templates:summaries(templates),
       context:documents.summary(path),memorySettings:memory.settings(path),candidateCount:inbox.count(path),projects:recent.all(),path,project,unity,codex,issue,tasks}
   }
   function checkPath(p){
@@ -698,6 +700,8 @@ export function createStudio(dataDir, services={}) {
     if(!p||typeof p!=='object')throw Error('参数格式错误')
     switch(action){
       case 'state': return state()
+      case 'desk.list':checkPath(p);return desk.list(p)
+      case 'desk.pin':checkPath(p);return desk.pin(p,profiles)
       case 'parallel.set':{
         checkPath(p)
         if(typeof p.enabled!=='boolean')throw Error('请明确指定并行开关状态')

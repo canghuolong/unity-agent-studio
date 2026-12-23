@@ -39,15 +39,25 @@ function EffectFrame({effect}){
   </>
 }
 
-export function ReviewMedia({task,compareWith}){
+function sourceOf(task,index,other){
+  const edit=other.refinement
+  return edit?.sourceSha256===task.audio[index].sha256&&edit.sourceIndex===index&&
+    (!edit.sourceTaskId||edit.sourceTaskId===task.audioSource)
+}
+
+export function ReviewMedia({task,compareWith,revise}){
+  const [expand,toggle]=useState(false)
   const [data,set]=useState(null),[attempt,retry]=useState(0)
   const [index,pick]=useState(0),[run,start]=useState(0)
   const {id,path}=task
   const clips=task.audio||[]
   // Put the source take beside the edit without changing the A/B lettering.
-  const tracks=clips.map((clip,i)=>({i,isSource:!!compareWith?.some(other=>
-    other.refinement?.sourceSha256===clip.sha256&&other.refinement.sourceIndex===i)}))
-    .sort((a,b)=>Number(b.isSource)-Number(a.isSource))
+  const tracks=clips.map((clip,i)=>{
+    const isSource=!!compareWith?.audio?.some(other=>sourceOf(task,i,other))
+    const matched=isSource||!!compareWith?.audio?.some((_,n)=>sourceOf(compareWith,n,clip))
+    return {i,isSource,matched}
+  }).sort((a,b)=>Number(b.matched)-Number(a.matched))
+  const extras=tracks.some(t=>t.matched)?tracks.filter(t=>!t.matched).length:0
   const effect=data?.effects?.[index]
   function stop(){
     start(0)
@@ -93,9 +103,13 @@ export function ReviewMedia({task,compareWith}){
             <span>点击后在隔离区域运行交付的 HTML</span>
           </div>}
         </div>}
-        {clips.length>0&&<div className="rv-sounds">
-          {tracks.map(({i,isSource})=><SavedClip key={i} t={task} index={i} isSource={isSource}
+        {clips.length>0&&<div className="rv-sounds" style={tracks.some(t=>t.matched)?{order:-1}:undefined}>
+          {tracks.filter(t=>!extras||expand||t.matched).map(({i,isSource})=><SavedClip key={i} t={task} index={i} isSource={isSource}
+            revise={revise&&task.audioSource?()=>revise(task,'audio',i):null}
             variant={String.fromCharCode(65+i)} sync={effect?replay:null}/>)}
+          {extras>0&&<button type="button" className="link rw-expand" aria-expanded={expand} onClick={()=>{stopSounds();toggle(!expand)}}>
+            {expand?'收起其他版本':'展开其他 '+extras+' 个版本'}
+          </button>}
           {effect&&<small>点圆形播放键单独试听。点「联播」从头加载特效并播放所选 WAV。</small>}
         </div>}
       </div>

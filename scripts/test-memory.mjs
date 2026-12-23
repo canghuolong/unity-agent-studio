@@ -9,9 +9,11 @@ test('human evidence becomes a scoped lesson and an independently approved knowl
   const task=await w.run({prompt:'水晶拾取的尾光',criteria:['粒子消退时长']})
   await browserStudio(t,w,async({page,button,shot})=>{
     const nav=page.locator('nav')
-    const visit=()=>button('项目记忆',nav).click()
-    await page.locator('.list button').filter({hasText:task.prompt}).first().click()
-    await button('待验收').first().click()
+    const visit=async()=>{
+      await button('项目资料',nav).click()
+      await button('项目记忆',page.locator('.desk-sections')).click()
+    }
+    await page.locator('.desk-open').filter({hasText:task.prompt}).click()
     await page.getByLabel('第 1 项结论').selectOption('pass')
     await page.getByLabel('第 1 项证据').fill('已逐帧核对，水晶尾光持续 0.32 秒，结束时无闪烁。')
     await button('确认验收').click()

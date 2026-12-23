@@ -94,7 +94,7 @@ export function Records({data,roles,TaskList,go}){
    return()=>{live=false;clearTimeout(timer)}
  },[data.path,role,verdict,q,page,tick,stamp,active])
  return <>
-   <div className="between title ws-title"><div><h1>任务记录</h1><p>{shortName(data.path)} · 含团队子任务</p></div><button className="outline" onClick={()=>go('lead')}><Plus/>新任务</button></div>
+   <div className="between title ws-title"><div><h1>任务记录</h1><p>{shortName(data.path)} · 含团队子任务</p></div><button className="outline" onClick={()=>go('create')}><Plus/>新任务</button></div>
    <div className="ws-filter"><label className="ws-search"><Search/><input aria-label="搜索任务" maxLength={140} placeholder="搜索任务内容" value={q} onChange={e=>{setQ(e.target.value);to(0)}}/></label>
    <select aria-label="按上次验收结论筛选" value={verdict} onChange={e=>{filter(e.target.value);to(0)}}>
      <option value="">全部验收状态</option><option value="pending">待验收</option><option value="accepted">上次通过</option>

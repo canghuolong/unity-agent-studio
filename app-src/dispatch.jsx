@@ -1,5 +1,5 @@
 import React,{useState as use} from 'react'
-import {ArrowUpRight,Check,ChevronRight,ClipboardList,GitFork,Plus,RefreshCw,Save,Send,TriangleAlert,X} from 'lucide-react'
+import {ArrowUpRight,Check,GitFork,Plus,RefreshCw,Save,Send,TriangleAlert,X} from 'lucide-react'
 import {accessChoices,checkedTasks,nameOf,workerIds} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 import {promptTargets,taskLimit} from '../plugins/unity-agent-studio/lib/parallel.mjs'
 import {rpc} from './bridge'
@@ -29,12 +29,19 @@ function overlap(rows,data){
   return ''
 }
 
-export function PendingPlans({plans,go}){
-  if(!plans.length)return null
-  return <div className="dp-pending">{plans.map(plan=>
-    <button key={plan.id} onClick={()=>go('lead',plan.id)}>
-      <ClipboardList/><strong>审核清单</strong><span>{plan.prompt}</span><ChevronRight/>
-    </button>)}</div>
+function Overview({rows,path,Icon}){
+  return <section className="card dp-overview" aria-label="成员和交付">
+    {rows.map(row=><article className="dp-brief" key={row.role}>
+      <div className="dp-row">
+        <Icon role={row.role} size={16}/><strong>{nameOf(row.role)} Agent</strong>
+        <small>{row.dependsOn.length?'等待'+row.dependsOn.map(nameOf).join('、'):'可独立执行'}</small>
+        {row.role==='audio'&&<small>{row.renderAudio?'生成 WAV':'不合成 WAV'}</small>}
+        <b className={['write','full'].includes(row.access)?'am-risk':''}>{accessLabel(row.access,path)}</b>
+      </div>
+      <p>{row.task}</p>
+      <small>验收 · {row.criterion}</small>
+    </article>)}
+  </section>
 }
 
 function Assignment({row,others,agents,project,path,patch,remove,Icon}){
@@ -68,6 +75,7 @@ function Assignment({row,others,agents,project,path,patch,remove,Icon}){
 export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
   const {dispatch}=task
   const {agents,project,path}=data
+  const [editing,expand]=use(()=>!!draft||!dispatch.tasks.length||!!dispatch.notice)
   const [memory,recall]=use(!!data.memorySettings?.recall)
   const [working,lock]=use(''),[error,fail]=use(''),[saved,mark]=use(false),[cancel,confirmCancel]=use(false)
   // A refresh from another window must never silently turn a visible
@@ -121,8 +129,13 @@ export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
       <p>{dispatch.summary||dispatch.notice}</p>
       {!!dispatch.criteria.length&&<div className="dp-original">整体验收 · {dispatch.criteria.join(' / ')}</div>}
       <ParallelBar data={data} {...parallel} live sending={!!working}/>
-      <small>最多 {taskLimit} 个角色并行。未勾选前置任务即可独立执行。普通写入独占工作区。{!data.parallelFullAccess&&'完全权限任务将依次执行。'}</small>
+      <small>最多 {taskLimit} 个角色并行。普通写入独占工作区。{!data.parallelFullAccess&&'完全权限任务将依次执行。'}</small>
     </section>
+    <div className="between dp-mode">
+      <h3>{editing?'调整成员、权限和依赖':'成员和交付'}</h3>
+      <button className="outline" onClick={()=>expand(!editing)} disabled={!!working}>{editing?'预览清单':'编辑清单'}</button>
+    </div>
+    {!editing?<Overview {...{rows,path,Icon}}/>:<>
     <DependencyGraph rows={rows} Icon={Icon} select={role=>document.getElementById('assignment-'+role)?.focus()}
       tools={<SaveWorkflow task={task} rows={rows} Sheet={Sheet} disabled={!!working||!!problem||!!stale}/>}/>
     <fieldset disabled={!!working||stale} className="card dp-editor">
@@ -132,6 +145,7 @@ export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
       {!!missing.length&&rows.length<6&&<div className="dp-add"><small>添加角色</small>{missing.map(role=>
         <button className="option" key={role} aria-label={'添加'+nameOf(role)} onClick={()=>change([...rows,initial({role},agents,!!dispatch.workflow)])}><Plus/>{nameOf(role)}</button>)}</div>}
     </fieldset>
+    </>}
     <section className="card dp-confirm">
       <div className="dp-row"><strong>{rows.length} 个任务 · 主控只读汇总</strong><small>预计再调用 Codex {rows.length+1} 次</small></div>
       <p>每个角色按自身配置读取适用知识。主控和直接依赖的角色可读取交付全文、WAV 与已共享的证据。连接项目的角色还可核对未变更的已跟踪源码。最终由你确认。</p>

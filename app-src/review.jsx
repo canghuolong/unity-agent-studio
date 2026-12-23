@@ -117,10 +117,11 @@ function Facts({record,task,Sheet}){
   </div>
 }
 import {ReviewMemory} from './memory'
-export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,draft,edit,data,go}){
+export function ReviewPanel({launch,task,output,visible,observe,Sheet,changed,retry,draft,edit,data,go}){
   const [record,put]=useState(null),[busy,lock]=useState(false),[share,allowShare]=useState(false)
   const [error,fail]=useState(''),[notice,report]=useState('')
   const [mediaRevision,refreshMedia]=useState(0)
+  const [shortcut,consume]=useState(launch)
   const call=(name,payload={})=>rpc('acceptance.'+name,{id:task.id,path:task.path,version:record?.version,...payload})
   const conflict=!!draft&&!!record&&draft.version!==record.version
   const items=draft?.items||record?.items||[]
@@ -199,8 +200,9 @@ export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,dra
     </div>
     {!!record.dispatchIssues?.length&&<div className="notice warning" role="alert"><TriangleAlert/><span>以下派发任务需处理，暂时无法确认通过。{record.dispatchIssues.join(' / ')}</span></div>}
     {record.stale.length>0&&<div role="alert" className="notice warning"><TriangleAlert/>任务依据已改变，需重新执行后复验 · {record.stale.join('，')}</div>}
-    {visible&&data&&task.dispatch?.phase==='complete'&&<Editions task={task} data={data} go={go} Sheet={Sheet} draft={draft}/>}
-    {visible&&<ReviewMedia task={task} key={mediaRevision}/>}
+    {visible&&(data&&task.dispatch?.phase==='complete'
+      ?<Editions shortcut={shortcut} consume={consume} task={task} data={data} go={go} Sheet={Sheet} draft={draft} mediaRevision={mediaRevision}/>
+      :<ReviewMedia task={task} key={mediaRevision}/>)}
     {data&&<ReviewMemory key={'memory-'+record.version} task={task} record={record} go={go}/>}
     <Facts task={task} Sheet={Sheet} record={record}/>
     {data&&task.path&&<EditorVerification key={task.id} task={task} record={record} share={share} unity={data.unity}

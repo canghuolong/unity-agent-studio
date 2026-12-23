@@ -1,11 +1,16 @@
 .status.review{color:var(--purple);background:var(--soft)}
 .status.review i{background:var(--purple)}
-.dp-panel,.dp-progress,.dp-pending{display:grid;gap:14px;min-width:0;overflow-wrap:anywhere}
+.dp-panel,.dp-progress{display:grid;gap:14px;min-width:0;overflow-wrap:anywhere}
 .dp-panel>*{min-width:0}
-.dp-pending{gap:5px;margin-bottom:15px}
-.dp-pending button{background:var(--soft);color:var(--purple);justify-content:flex-start;text-align:left;min-width:0}
-.dp-pending strong{white-space:nowrap}
-.dp-pending span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;font-size:13px}
+.dp-mode .outline{font-size:13px}
+.dp-overview{padding:0 20px}
+.dp-brief{padding:15px 0}
+.dp-brief+.dp-brief{border-top:1px solid var(--line)}
+.dp-brief .avatar{height:28px;width:28px}
+.dp-brief .dp-row b{margin-left:auto;font-size:12px;color:var(--dim);font-weight:520;border-radius:6px;background:var(--hover);padding:3px 7px}
+.dp-brief .dp-row b.am-risk{color:var(--access-warn)}
+.dp-brief p,.dp-brief>small{white-space:pre-wrap}
+.dp-brief p{color:var(--ink);margin:6px 0 3px}
 .dp-info{padding:6px 10px;border-radius:8px;color:var(--purple);background:var(--soft);font-size:12px}
 .dp-row,.dp-actions,.dp-add,.dp-deps{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .dp-heading,.dp-confirm{padding:18px 22px}

@@ -2,16 +2,6 @@ import React,{useState,useEffect,useRef} from 'react'
 import {MessageCircleQuestion,MessagesSquare,CornerDownLeft,ArrowUp,ArrowUpRight,Check,Plus,ChevronDown} from 'lucide-react'
 import {rpc} from './bridge'
 
-export function ChatInbox({items,roles,go}){
-  if(!items.length)return null
-  return <section className="chat-inbox" aria-label="待回复的任务">
-    <strong><MessageCircleQuestion size={17}/>等待你回复</strong>
-    {items.map(t=><button key={t.id} title={t.prompt} onClick={()=>go(t.role,t.id)}>
-      {roles[t.role][0]} Agent <ArrowUpRight size={14}/>
-    </button>)}
-  </section>
-}
-
 export function ChatMode({task,following,change}){
   return <div className="chat-mode">
     <div role="group" aria-label="对话方式">
