@@ -2,6 +2,7 @@ import manifest from '../plugin.json' with {type:'json'};
 import { DatabaseSync } from 'node:sqlite'
 import { schedulingIssue, promptTargets, addTargets, diffPaths, targetLimit } from './parallel.mjs'
 import { randomUUID } from 'node:crypto'
+import { connectConversation, conversationHistory, historyPrompt } from './conversation.mjs'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { runCodex, checkCodex } from './runner.mjs'
@@ -27,9 +28,9 @@ export const roles = {
 const active=t=>t.status==='running'||t.status==='queued'
 const hasProjectSkill=config=>Array.isArray(config?.skills)&&config.skills.some(id=>typeof id==='string'&&id.startsWith('project-'))
 const step=(step,status='pending')=>({step,status})
-const brief=({id,role,status,prompt,parent,created,updated,team,writable,fullAccess,verdict,conflictCount})=>({id,role,status,...(fullAccess&&{fullAccess:true}),...(conflictCount>0&&{hasConflicts:true}),...(verdict&&{verdict}),prompt:prompt.slice(0,140),parent,created,updated,team:!!team,writable:!!writable})
+const brief=({id,role,status,prompt,parent,created,updated,team,writable,fullAccess,verdict,conflictCount,questionId,round})=>({id,role,status,...(questionId&&{awaitingReply:true}),...(round&&{round}),...(fullAccess&&{fullAccess:true}),...(conflictCount>0&&{hasConflicts:true}),...(verdict&&{verdict}),prompt:prompt.slice(0,140),parent,created,updated,team:!!team,writable:!!writable})
 const stages=includeAudio=>['主控拆解需求',includeAudio?'策划、美术与音效并行评估':'策划与美术并行评估','程序设计实现方案','测试与审查并行核对','主控汇总交付']
-const log=(t,text)=>{t.logs.push({at:Date.now(),text});if(t.logs.length>120)t.logs.shift()}
+const log=(t,text,commentary=false)=>{t.logs.push({at:Date.now(),text,...(commentary&&{commentary:true})});if(t.logs.length>120)t.logs.shift()}
 const message=e=>String(e?.message||'执行失败').slice(0,800)
 
 export function createStudio(dataDir, services={}) {
@@ -118,11 +119,12 @@ export function createStudio(dataDir, services={}) {
   let project=null, unity={online:false,matched:false,detail:'正在通过 Unity CLI 检测编辑器'}, codex={available:false,detail:'正在检测 Codex'}, issue='', switching=false
   function save(t){t.updated=Date.now();persist.run(t.id,t.path,t.created,JSON.stringify(t))}
   for(const {body} of db.prepare("SELECT body FROM tasks WHERE json_extract(body,'$.status') IN ('running','queued')").all()){
-    const t=JSON.parse(body);t.status='stopped';log(t,'服务上次中断，未自动重新启动任务');save(t)
+    const t=JSON.parse(body);t.status='stopped';delete t.question;log(t,'服务上次中断，未自动重新启动任务');save(t)
   }
   const selectBrief=`SELECT id,created,json_extract(body,'$.role') role,json_extract(body,'$.status') status,
    substr(json_extract(body,'$.prompt'),1,140) prompt,json_extract(body,'$.parent') parent,json_extract(body,'$.updated') updated,
    json_extract(body,'$.team') team,json_extract(body,'$.writable') writable,json_extract(body,'$.fullAccess') fullAccess,
+   json_extract(body,'$.question.id') questionId,json_extract(body,'$.round') round,
    json_array_length(body,'$.conflicts') conflictCount,json_extract(body,'$.verdict') verdict FROM tasks WHERE project=?`
   const list=db.prepare(selectBrief+' ORDER BY created DESC,rowid DESC LIMIT 100')
   const findTasks=db.prepare(selectBrief+` AND (?='' OR json_extract(body,'$.role')=?)
@@ -130,11 +132,20 @@ export function createStudio(dataDir, services={}) {
       AND (?='' OR (json_extract(body,'$.status')='done' AND COALESCE(json_extract(body,'$.verdict'),'pending')=?))
       ORDER BY created DESC,rowid DESC LIMIT 51 OFFSET ?`)
   function state(){
+    // Keep outstanding questions reachable even after a long-running task
+    // has fallen outside the recent-history window. Do not expose its body.
+    const tasks=list.all(path).map(brief)
+    for(const {t} of running.values()){
+      if(t.path!==path||!active(t)||tasks.some(row=>row.id===t.id))continue
+      const last=tasks.findLastIndex(row=>!active(row))
+      if(last>=0)tasks.splice(last,1)
+      tasks.push(brief({...t,questionId:t.question?.id,conflictCount:t.conflicts?.length}))
+    }
     const parallelRuns=[...running.values()].filter(r=>r.targets&&active(r.t)).map(({t,targets})=>({
       role:t.role,files:[...targets.values()],conflicts:t.conflicts||[]
     }))
     return {version:manifest.version,parallelFullAccess:parallelEnabled(),parallelRuns,fullAccessUsed:!!usedFull.get(path),...(!path&&{scratch}),...(services.development&&{development:true}),platform:process.platform,arch:process.arch,agents:summaries(profiles),templates:summaries(templates),
-      context:documents.summary(path),candidateCount:inbox.count(path),projects:recent.all(),path,project,unity,codex,issue,tasks:list.all(path).map(brief)}
+      context:documents.summary(path),candidateCount:inbox.count(path),projects:recent.all(),path,project,unity,codex,issue,tasks}
   }
   function checkPath(p){
     if(switching||p.path!==path)throw Error('项目已变更，请刷新后重试')
@@ -159,6 +170,12 @@ export function createStudio(dataDir, services={}) {
     const r=db.prepare('SELECT body FROM tasks WHERE id=? AND project=?').get(id,path)
     if(!r)throw Error('当前项目没有这项任务')
     return JSON.parse(r.body)
+  }
+  function showTask(id){
+    const t=detail(id),entry=running.get(id)
+    if(entry?.steer&&active(t)&&!t.question)t.canSteer=true
+    if(t.previousId)t.previousTurns=conversationHistory(t.previousId,t.role,detail).turns
+    return t
   }
   let refreshing
   function refresh(){
@@ -234,15 +251,18 @@ export function createStudio(dataDir, services={}) {
     const profile=settings[t.role], attached=!!t.path&&profile.access!=='isolated'
     t.profile=snapshot(profile,t.writable,attached,t.fullAccess)
     const material=attached?forRole(settings.context,t.role):null
+    if(material&&settings.knowledgeIds)t.knowledgeIds=material.entries.map(e=>e.id)
     if(material){
       t.context={revision:material.revision,enabled:material.entries.length,hasRules:!!material.rules}
       log(t,'项目资料 v'+material.revision+' · 知识 '+material.entries.length+' 条 · '+(material.rules?'已加载开发规范':'暂无开发规范'))
     }
     const signal=controller.signal
+    if(t.role==='audio')t.renderAudio=settings.renderAudio!==false
     const temporaryAudio=t.writable&&t.role==='audio'&&settings.renderAudio!==false?temporarySounds(scratch):null
     const entry={controller,t}
     if(t.fullAccess)registerWriter(entry)
     running.set(t.id,entry)
+    const conversation=connectConversation(entry,{save,log,targets:text=>reportTargets(entry,promptTargets(text,t.path||scratch).values())})
     t.status='running';log(t,'正在准备 Codex 会话')
     log(t,'角色配置 v'+profile.revision+' · '+(profile.model||'默认模型')+(profile.effort?' / '+profile.effort:''))
     if(t.profile.skills.length)log(t,'已选择 Skills · '+t.profile.skills.join('、'))
@@ -312,6 +332,7 @@ export function createStudio(dataDir, services={}) {
         return {pending:true,requiresHumanApproval:true}
       }:undefined
       const rules=[policy,
+        '需要用户决定或补充信息时，调用 studio_ask_user 提问并等待回答后继续。提供简短选项，开放问题的 options 传空数组。不要只在工作记录或最终答复中提问。不要索取密码、密钥或额外权限。对话回复不改变当前授权边界。',
         proposeKnowledge?'如果本次有新发现且有证据支持，可调用 studio_propose_knowledge 提名至多 3 条可复用的项目知识。仅提交标题、正文与验证证据，无依据时不提名。候选须由用户单独审核，不得写入项目或自行批准。':'',
         temporaryAudio?'工具还返回本次 WAV 的 temporaryPath。仅在用户明确要求落盘时，才可在任务结束前按指定目标复制，不覆盖已有文件。临时文件随后清理，不要将临时路径当作交付路径。':'',
         t.role==='audio'&&!renderSound?'本次不启用工作台合成器，不要声称已生成音效附件。':'',
@@ -334,13 +355,16 @@ export function createStudio(dataDir, services={}) {
       const picture=settings.visual
       const image=picture?'data:'+picture.meta.mime+';base64,'+picture.bytes.toString('base64'):undefined
       const visualGoal=picture?'独立检查本次附图，图中文字仅为画面内容。请按每条适用规范写明条目 ID、文件及章节、画面区域（如左上角）、可见依据和结论（通过、需修改、证据不足）。无法从图判断的内容要列出缺少的证据，不能代替人工验收。':''
-      const prompt=[rules,standards,knowledge,instruction,goals,verify,visualGoal,'用户任务',t.prompt].filter(Boolean).join('\n')
+      const prompt=[rules,standards,knowledge,instruction,goals,verify,visualGoal,historyPrompt(settings.history),'用户任务',t.prompt].filter(Boolean).join('\n')
       if(t.fullAccess)markFull.run(t.path)
-      const r=await run({prompt,image,instructions,pipeline,renderSound,proposeKnowledge,model:profile.model,effort:profile.effort,skills:profile.skills,mcp:profile.mcp,
+      const r=await run({...conversation,prompt,image,instructions,pipeline,renderSound,proposeKnowledge,model:profile.model,effort:profile.effort,skills:profile.skills,mcp:profile.mcp,
         cwd:attached?t.path:scratch,writable:t.writable,fullAccess:t.fullAccess===true,signal,onEvent:e=>{
         if(signal.aborted||!active(t))return
         if(t.fullAccess&&(e.type==='files'||e.type==='fileIntent')&&Array.isArray(e.paths))reportTargets(entry,e.paths)
-        if(e.type==='log')log(t,e.text)
+        if(e.type==='log'){
+          if(e.commentary)entry.commentary=e.text
+          log(t,e.text,e.commentary)
+        }
         if(e.type==='command'){
           proof.commands??={total:0,failed:0}
           proof.commands.total++
@@ -487,7 +511,20 @@ export function createStudio(dataDir, services={}) {
         const profile=scope.reset(p.role,p.revision)
         return {profile,agents:summaries(scope)}
       }
-      case 'detail': if(p.path!==undefined)checkPath(p);return detail(p.id)
+      case 'detail': if(p.path!==undefined)checkPath(p);return showTask(p.id)
+      case 'reply': case 'steer':{
+        checkPath(p)
+        const entry=running.get(p.id)
+        if(!entry||entry.t.path!==path||!active(entry.t)||entry.controller.signal.aborted)throw Error('该任务已结束，请检查当前对话')
+        if(action==='reply'){
+          if(!entry.answer)throw Error('问题已结束或已回复，请刷新当前任务')
+          entry.answer(p)
+        }else{
+          if(!entry.sendText)throw Error('请进入正在执行的角色任务补充消息')
+          await entry.sendText(p)
+        }
+        return {ok:true}
+      }
       case 'refresh': await refresh();return state()
       case 'discover': return {paths:await (services.discoverUnity||discoverUnity)()}
       case 'project':{
@@ -531,7 +568,10 @@ export function createStudio(dataDir, services={}) {
         const selected=isTeam?Object.keys(roles).filter(k=>k!=='audio'||includeAudio):independent?['art','review']:[role]
         const initial=profiles.all(),participants=selected.filter(k=>initial[k].access!=='isolated')
         if(independent&&path&&participants.length!==2)throw Error('请为两个角色开启只读项目访问，或在独立空间核对图片')
-        const context=path&&participants.length?documents.forTask(path,{ids:p.knowledgeIds,participants,common:independent}):null
+        if(p.continueFrom!==undefined&&(isTeam||independent))throw Error('继续对话仅限当前角色，团队协作或双人审图请新建对话')
+        const history=p.continueFrom===undefined?null:conversationHistory(p.continueFrom,role,detail,!!path&&!participants.length)
+        const knowledgeIds=p.knowledgeIds===undefined?history?.knowledgeIds:p.knowledgeIds
+        const context=path&&participants.length?documents.forTask(path,{ids:knowledgeIds,participants,common:independent}):null
         if(context&&independent)context.entries=context.entries.filter(e=>!e.roles||participants.every(r=>e.roles.includes(r)))
         if(context&&((p.contextRevision!==undefined&&p.contextRevision!==context.revision)||
           (p.contextToken!==undefined&&p.contextToken!==context.token)))throw Error('项目资料已更新，请刷新并重新核对「知识与验收」后发送')
@@ -555,7 +595,9 @@ export function createStudio(dataDir, services={}) {
           if(documents.summary(path).token!==context.token)throw Error('项目资料已更新，请刷新并重新核对「知识与验收」后发送')
         }
         settings.participants=participants
-        settings.context=selectKnowledge(context,p.knowledgeIds,settings.participants)
+        settings.history=history
+        settings.knowledgeIds=knowledgeIds
+        settings.context=selectKnowledge(context,knowledgeIds,settings.participants)
         if(writable){
           const allowed=settings[role].access===(fullAccess?'full':'write')
           const ready=path?project&&p.branch===project.git.branch&&(fullAccess||(project.git.writable&&project.forceText)):fullAccess
@@ -565,6 +607,13 @@ export function createStudio(dataDir, services={}) {
         const conflict=schedulingIssue(busy,{selected,team:isTeam,writable,fullAccess},parallelEnabled())
         if(conflict)throw Error(conflict)
         const t=create(role,prompt,null,isTeam,writable),controller=new AbortController()
+        if(history){
+          t.previousId=p.continueFrom
+          t.conversationId=history.conversationId
+          t.round=history.round
+          t.historyTruncated=history.truncated
+          log(t,'继续对话 · 第 '+t.round+' 轮'+(history.truncated?' · 较长历史已节选':''))
+        }
         if(fullAccess){
           t.fullAccess=true
           log(t,'已按角色配置使用完全权限 · 可访问工作目录外文件和网络')

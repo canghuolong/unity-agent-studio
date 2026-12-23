@@ -12,7 +12,7 @@ const cwd = process.cwd();
 const prompt = '请检查 "hello" & echo $(whoami)\n不执行额外命令。';
 
 // Protocol transport only. No shell, installed Codex, network, or credentials required by these tests.
-function fixture(t, { turn, toolReply, policy, mcp = 'disabled', auth = true, startError, authError,
+function fixture(t, { turn, toolReply, steer, policy, mcp = 'disabled', auth = true, startError, authError,
   config = { mcp_servers: { sample: { enabled: true } } }, origins, inventory = [], status, start = {} } = {}) {
   const original = process.env.CODEX_APP_RUNTIME_CLI_PATH;
   process.env.CODEX_APP_RUNTIME_CLI_PATH = process.execPath;
@@ -25,7 +25,7 @@ function fixture(t, { turn, toolReply, policy, mcp = 'disabled', auth = true, st
   const output = msg => child.stdout.write(JSON.stringify(msg) + '\n');
   const emit = (method, params) => output({ method, params: { threadId: 'thread1', turnId: 'turn1', ...params } });
   function handle({ id, method, params, result }) {
-    if (!method && result) return toolReply?.({ id, result, emit });
+    if (!method && result) return toolReply?.({ id, result, emit, output });
     const ok = result => output({ id, result });
     switch (method) {
       case 'initialize': return ok({ userAgent: 'Codex Desktop/0.179.0 (Windows)' });
@@ -43,6 +43,7 @@ function fixture(t, { turn, toolReply, policy, mcp = 'disabled', auth = true, st
             : { type: 'workspaceWrite', networkAccess: false, writableRoots: [], excludeSlashTmp: true, excludeTmpdirEnvVar: true }),
         });
       case 'mcpServerStatus/list': return ok(status ? status(params) : { data: [{ name: 'sample', runtimeStatus: mcp }] });
+      case 'turn/steer': return steer?.({ id, params, output, emit });
       case 'turn/start':
         ok({ turn: { id: 'turn1' } });
         if (turn) turn({ emit, child, output });
@@ -277,7 +278,7 @@ test('applies a role, selected model and explicit skill without replacing local 
   });
   await run({ instructions: '角色规则', model: 'demo', effort: 'high', skills: [chosen] });
   const init = sent.find(m => m.method === 'initialize').params;
-  assert.equal(init.clientInfo.version, '1.6.2');
+  assert.equal(init.clientInfo.version, '1.7.0');
   const start = sent.find(m => m.method === 'thread/start').params;
   assert.equal(start.model, 'demo');
   assert.match(start.developerInstructions, /上级规则[\s\S]+角色规则/);
@@ -489,3 +490,155 @@ for (const [why, snapshot] of [
     assert.ok(!sent.some(m => m.method === 'turn/start'));
   });
 }
+
+function finishReply(emit,text='已继续执行') {
+  emit('turn/completed',{turn:{id:'turn1',status:'completed',items:[{type:'agentMessage',text}]}});
+}
+function ask(output,params={},id=101) {
+  output({id,method:'item/tool/requestUserInput',params:{threadId:'thread1',turnId:'turn1',itemId:'it',
+    questions:[{id:'size',header:'尺寸',question:'请选择尺寸',isSecret:false,isOther:true,options:[
+      {label:'小',description:'128 px'},{label:'大',description:'256 px'}]},
+      {id:'color',header:'色调',question:'使用什么颜色？',options:null}],...params}});
+}
+test('native input pauses the same turn, maps answers by question id and supports another round',async t=>{
+  const received=[];
+  const {run,sent}=fixture(t,{turn:({output})=>ask(output),toolReply:({id,result,emit,output})=>{
+    received.push(result);
+    if(id===101)ask(output,{questions:[{id:'last',question:'要描边吗？'}]},102);
+    else finishReply(emit);
+  }});
+  const questions=[];
+  const r=await run({askUser:async (items,signal)=>{
+    assert.ok(!signal.aborted);
+    questions.push(items);
+    return items.length===2?['大','青色']:['不要'];
+  }});
+  assert.equal(questions[0][0].options[1].description,'256 px');
+  assert.equal(questions[1][0].question,'要描边吗？');
+  assert.deepEqual(received,[{answers:{size:{answers:['大']},color:{answers:['青色']}}},{answers:{last:{answers:['不要']}}}]);
+  assert.equal(r.result,'已继续执行');
+  assert.equal(sent.filter(m=>m.method==='turn/start').length,1);
+  assert.ok(sent[0].params.capabilities.experimentalApi);
+});
+test('studio_ask_user provides a blocking question without granting permissions or exposing unrelated tools',async t=>{
+  const {run,sent}=fixture(t,{turn:({output})=>output({id:90,method:'item/tool/call',params:{threadId:'thread1',
+    turnId:'turn1',tool:'studio_ask_user',arguments:{question:'时长？',options:['长','短']}}}),
+    toolReply:({emit,result})=>{assert.deepEqual(JSON.parse(result.contentItems[0].text),{answer:'短一些'});finishReply(emit)}});
+  const r=await run({askUser:async items=>{assert.equal(items[0].options[0].label,'长');return ['短一些']}});
+  const thread=sent.find(m=>m.method==='thread/start').params;
+  assert.deepEqual(thread.dynamicTools.map(t=>t.name),['studio_ask_user']);
+  assert.equal(thread.sandbox,'read-only');
+  assert.equal(thread.ephemeral,true);
+  assert.equal(r.result,'已继续执行');
+});
+test('a cleared input request cancels its waiter without sending any late answer',async t=>{
+  let cleared=false;
+  const {run,sent}=fixture(t,{turn:({output,emit})=>{
+    ask(output);
+    setImmediate(()=>{
+      output({method:'serverRequest/resolved',params:{threadId:'thread1',requestId:101}});
+      finishReply(emit);
+    });
+  }});
+  await run({askUser:(questions,signal)=>new Promise(resolve=>signal.addEventListener('abort',()=>{
+    cleared=true;resolve(['过期','内容']);
+  }))});
+  assert.equal(cleared,true);
+  assert.ok(!sent.some(m=>m.id===101&&m.result));
+});
+test('input requests reject another turn, secrets, duplicate ids and approval prompts',async t=>{
+  for(const params of [{turnId:'other'},{threadId:'elsewhere'},{questions:[{id:'p',question:'密码',isSecret:true}]},
+    {questions:[{id:'x',question:'1'},{id:'x',question:'2'}]},null]){
+    await t.test(JSON.stringify(params),async s=>{
+      const {run,sent}=fixture(s,{turn:({output,emit})=>{
+        if(params)ask(output,params);
+        else output({method:'item/commandExecution/requestApproval',id:101,params:{threadId:'thread1',turnId:'turn1'}});
+        setImmediate(()=>finishReply(emit));
+      }});
+      let asked=false;
+      await assert.rejects(run({askUser:async()=>{asked=true;return ['yes']}}),/交互|问题|敏感|权限/);
+      assert.equal(asked,false);
+      assert.ok(!sent.some(m=>m.id===101&&m.result));
+    });
+  }
+});
+test('live text steering uses the current turn, waits for acknowledgement, and a rejected message does not kill it',async t=>{
+  let steer,available;
+  const done=Promise.withResolvers();
+  const {run,sent}=fixture(t,{turn:({emit})=>{available=emit;done.resolve()},
+    steer:({id,params,output})=>params.input[0].text==='不接收'?output({id,error:{message:'turn moved'}}):
+      output({id,result:{turnId:'turn1'}})});
+  const task=run({onSteer:send=>{steer=send}});
+  await done.promise;
+  try{
+    assert.equal(typeof steer,'function');
+    await assert.rejects(steer('不接收'),/补充|发送/);
+    await steer('改成蓝色');
+    const msg=sent.findLast(m=>m.method==='turn/steer');
+    assert.equal(msg.params.expectedTurnId,'turn1');
+    assert.equal(msg.params.threadId,'thread1');
+    assert.deepEqual(msg.params.input,[{type:'text',text:'改成蓝色',text_elements:[]}]);
+  }finally{finishReply(available);await task}
+  assert.ok(!steer);
+});
+
+test('simultaneous tool questions queue in the same turn and cannot answer one another',async t=>{
+  const gates=[Promise.withResolvers(),Promise.withResolvers()]
+  const seen=[],answers=[]
+  const {run}=fixture(t,{turn:({output})=>{
+    ask(output,{questions:[{id:'style',question:'角色风格？'}]},200)
+    ask(output,{questions:[{id:'tone',question:'色调？'}]},201)
+  },toolReply:({id,result,emit})=>{answers.push([id,result.answers]);if(id===201)finishReply(emit)}})
+  const task=run({askUser:async items=>{
+    const index=seen.length
+    seen.push(items[0].question)
+    return gates[index].promise
+  }})
+  await new Promise(resolve=>setImmediate(resolve))
+  const first=[...seen]
+  gates[0].resolve(['简约'])
+  gates[1].resolve(['低饱和'])
+  await task
+  assert.deepEqual(first,['角色风格？'])
+  assert.deepEqual(seen,['角色风格？','色调？'])
+  assert.deepEqual(answers,[[200,{style:{answers:['简约']}}],[201,{tone:{answers:['低饱和']}}]])
+})
+test('the 60-minute running timer pauses during input and resumes after answering',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:100})
+  const control=new AbortController()
+  const gate=Promise.withResolvers()
+  let paused=false,after=false,expired=false
+  const {run}=fixture(t,{turn:({output})=>{
+    t.mock.timers.tick(25*60*1000)
+    ask(output,{questions:[{id:'q',question:'确认配色？'}]})
+  },toolReply:()=>{after=true}})
+  const task=run({signal:control.signal,askUser:async()=>{paused=true;return gate.promise}}).catch(e=>{expired=true;return e})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.ok(paused)
+  t.mock.timers.tick(3*60*60*1000)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(expired,false)
+  gate.resolve(['青色'])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(after,true)
+  t.mock.timers.tick(35*60*1000-1)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(expired,false)
+  t.mock.timers.tick(1)
+  await new Promise(resolve=>setImmediate(resolve))
+  control.abort()
+  assert.match((await task).message,/60 分钟/)
+})
+test('stopping with an unanswered question aborts the waiter and never sends an invented reply',async t=>{
+  const control=new AbortController()
+  let aborted=false
+  const {run,sent}=fixture(t,{turn:({output})=>ask(output)})
+  const task=run({signal:control.signal,askUser:(items,signal)=>new Promise((_,reject)=>{
+    signal.addEventListener('abort',()=>{aborted=true;reject(Error('cancelled'))})
+    queueMicrotask(()=>control.abort())
+  })})
+  await assert.rejects(task,{name:'AbortError'})
+  assert.equal(aborted,true)
+  assert.ok(!sent.some(m=>m.id===101&&m.result))
+  assert.equal(sent.filter(m=>m.method==='turn/interrupt').length,1)
+})

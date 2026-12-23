@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "unity-agent-studio",
-  "version": "1.6.2",
-  "description": "在 Windows 和 macOS 上管理 Unity 七角色团队、知识审核和任务验收，支持本地合成 WAV 音效。",
+  "version": "1.7.0",
+  "description": "在 Windows 和 macOS 上管理 Unity 七角色团队、多轮对话、知识审核和任务验收，支持本地合成 WAV 音效。",
   "extensions": {
     "com.openai": {
       "requires_local_executor": true,

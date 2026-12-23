@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline';
 import { policies } from './capabilities.mjs';
 import { projectLocation } from './skill-path.mjs';
 import { executable } from './platform.mjs';
+import { askTool, interaction } from './interaction.mjs';
 export { executable };
 
 function clean(value, limit = 120000) {
@@ -116,14 +117,14 @@ function skillRules(inventory, selected, existing, cwd) {
   return [...(existing || []), ...disabled];
 }
 
-function session({ cwd, prompt, image, writable, fullAccess = false, signal, onEvent, probe = false, pipeline, renderSound, proposeKnowledge,
+function session({ cwd, prompt, image, writable, fullAccess = false, signal, onEvent, askUser, onSteer, probe = false, pipeline, renderSound, proposeKnowledge,
   model = '', effort = '', skills = [], mcp = [], instructions = '' }) {
   if (signal?.aborted) throw abortError();
   const hasPipeline = typeof pipeline === 'function';
   const tools = new Map();
   if (typeof renderSound === 'function') tools.set(renderTool.name, [renderTool, renderSound]);
   if (typeof proposeKnowledge === 'function') tools.set(proposalTool.name, [proposalTool, proposeKnowledge]);
-  const dynamicTools = [...(hasPipeline ? pipelineTools : []), ...Array.from(tools.values(), ([tool]) => tool)];
+  const dynamicTools = [...(askUser ? [askTool] : []), ...(hasPipeline ? pipelineTools : []), ...Array.from(tools.values(), ([tool]) => tool)];
   const env = codexEnvironment();
   const sandbox = fullAccess ? 'danger-full-access' : writable ? 'workspace-write' : 'read-only';
   const child = cp.spawn(executable(), [
@@ -140,6 +141,16 @@ function session({ cwd, prompt, image, writable, fullAccess = false, signal, onE
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     const log = text => onEvent({ type: 'log', text });
     const send = message => child.stdin.write(JSON.stringify(message) + '\n');
+    let remaining = 60 * 60 * 1000, started;
+    const chat = interaction({askUser, onSteer, send, finish, clean, pause(paused) {
+      if (paused) {
+        clearTimeout(timer);
+        remaining = Math.max(0, remaining - (Date.now() - started));
+      } else {
+        started = Date.now();
+        timeout(remaining, '运行已达 60 分钟，任务已停止。');
+      }
+    }});
     async function dynamicCall({ id, params: p }) {
       const reply = (success, text) => {
         if (done || signal?.aborted) return;
@@ -167,6 +178,7 @@ function session({ cwd, prompt, image, writable, fullAccess = false, signal, onE
     function finish(error, value) {
       if (done) return;
       done = true;
+      chat.close();
       clearTimeout(timer);
       clearTimeout(retry);
       signal?.removeEventListener('abort', abort);
@@ -296,7 +308,9 @@ function session({ cwd, prompt, image, writable, fullAccess = false, signal, onE
           });
         case 6:
           turnId = data.turn.id;
-          timeout(60 * 60 * 1000, '运行已达 60 分钟，任务已停止。');
+          started = Date.now();
+          timeout(remaining, '运行已达 60 分钟，任务已停止。');
+          chat.start(threadId, turnId);
           break;
       }
     }
@@ -323,7 +337,7 @@ function session({ cwd, prompt, image, writable, fullAccess = false, signal, onE
           break;
         case 'item/completed':
           if (item.type === 'agentMessage') {
-            if (item.phase === 'commentary') log(clean(item.text, 500));
+            if (item.phase === 'commentary') onEvent({ type: 'log', text: clean(item.text, 500), commentary: true });
             else if (item.phase !== 'partial_answer') result = clean(item.text);
           } else if (item.type === 'commandExecution') {
             onEvent({ type: 'command', exitCode: item.status === 'completed' && Number.isInteger(item.exitCode) ? item.exitCode : null });
@@ -353,6 +367,7 @@ function session({ cwd, prompt, image, writable, fullAccess = false, signal, onE
       if (done || !line.trim()) return;
       try {
         const msg = JSON.parse(line);
+        if (chat.receive(msg)) return;
         if (msg.method && msg.id != null) {
           if (dynamicTools.length && msg.method === 'item/tool/call') {
             void dynamicCall(msg).catch(() => finish(new Error('无法回复本机工具请求。')));
@@ -383,12 +398,12 @@ export async function checkCodex() {
 }
 
 export async function runCodex({ cwd, prompt, image, writable = false, fullAccess = false, signal, onEvent = () => {},
-  model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge }) {
+  model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge, askUser, onSteer }) {
   if (!isAbsolute(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请选择有效的项目绝对路径。');
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('请输入任务内容。');
   if (typeof fullAccess !== 'boolean' || (fullAccess && writable !== true)) throw new Error('完全权限需要明确的可写任务授权。');
   if (image !== undefined && (writable || typeof image !== 'string' || image.length > 233000 ||
     !/^data:image\/(png|jpeg);base64,[\w+/]+={0,2}$/.test(image))) throw new Error('审图只接受只读任务中的本机截图。');
   return session({ cwd: resolve(cwd), prompt, image, writable: writable === true, fullAccess, signal, onEvent,
-    model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge });
+    model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge, askUser, onSteer });
 }

@@ -21,7 +21,7 @@ function advice({data,roles,active,role,request,draft}){
 export function ParallelBar({saving,sending,change,...props}){
   const {data,active}=props
   const enabled=!!data.parallelFullAccess
-  const note=advice(props)
+  const note=props.live?'':advice(props)
   const scope=data.path?'本项目':'独立空间'
   return <>
     <div className="parallel-bar">

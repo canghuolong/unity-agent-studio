@@ -1,0 +1,56 @@
+.status.waiting,.chat-jump{color:var(--access-warn)}
+.status.waiting i{background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 14%,transparent)}
+.chat-inbox,.chat-inbox strong,.chat-inbox button,.chat-mode,.chat-mode>div,.chat-mode button,.chat-caption,.chat-send,.chat-history summary,.chat-options{display:flex;align-items:center;gap:8px}
+.chat-inbox{border:1px solid color-mix(in srgb,var(--access-warn) 24%,transparent);background:color-mix(in srgb,var(--access-warn) 6%,var(--card));padding:11px 16px;border-radius:12px;flex-wrap:wrap}
+.chat-inbox strong{color:var(--access-warn);font-size:13px;margin-right:6px}
+.chat-inbox button{background:var(--card);color:var(--ink);border:1px solid var(--line);font-size:13px;padding:6px 10px}
+.chat-inbox button:hover,.chat-options button:hover{color:var(--purple);border-color:var(--purple)}
+.chat-mode{margin-bottom:9px;gap:12px;min-width:0}
+.chat-mode>div{background:var(--bg);padding:3px;border-radius:9px;gap:2px;flex-shrink:0}
+.chat-mode button{padding:6px 10px;font-size:12px;color:var(--dim);gap:5px}
+.chat-mode button[aria-pressed=true]{background:var(--soft);color:var(--purple);font-weight:600}
+.chat-mode button svg{width:15px;height:15px}
+.chat-mode>span,.chat-caption span,.chat-send span,.chat-idle{font-size:12px;color:var(--dim)}
+.chat-mode>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-caption{font-size:13px;color:var(--purple);padding:3px 0 6px}
+.chat-caption>span{margin-left:auto}
+.chat-jump{margin-top:10px;font-size:13px}
+.chat-live{scroll-margin-block:16px}
+.chat-question{border-color:color-mix(in srgb,var(--purple) 38%,var(--line));padding:15px 17px}
+.chat-field{margin-bottom:10px}
+.chat-field label{display:block;font-size:15px;font-weight:600;margin:6px 0 10px;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap}
+.chat-field textarea{padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;font-size:14px;min-height:44px}
+.chat-field textarea:focus{border-color:var(--purple)}
+.chat-options{flex-wrap:wrap;margin:0 0 10px}
+.chat-options button{padding:8px 14px;border:1px solid var(--line);background:var(--card);font-size:13px;text-align:left;max-width:100%;white-space:normal;overflow-wrap:anywhere;display:flex;gap:6px}
+.chat-options button[aria-pressed=true]{background:var(--soft);color:var(--purple);border-color:var(--purple)}
+.chat-options button small{margin:4px 0 0;text-align:left;line-height:1.5}
+.chat-send{justify-content:space-between;flex-wrap:wrap;padding-top:2px;line-height:1.5}
+.chat-send .send{margin-left:auto;flex:none}
+.chat-idle{padding:5px 0}
+.logs .chat-line{min-width:0;white-space:pre-wrap}
+.logs .chat-quote{display:inline-flex;padding:0 5px;font-size:12px;margin-left:6px}
+.logs time,.logs i{flex-shrink:0}
+.chat-history{flex-shrink:0;padding:0;overflow:hidden}
+.chat-history summary{list-style:none;cursor:pointer;padding:13px 20px;font-size:13px;font-weight:600;gap:9px}
+.chat-history summary::-webkit-details-marker{display:none}
+.chat-history summary span{font-weight:400;color:var(--dim);font-size:12px}
+.chat-history summary svg{color:var(--purple)}
+.chat-history summary svg:last-child{margin-left:auto;color:var(--dim)}
+.chat-history[open] summary svg:last-child{transform:rotate(180deg)}
+.chat-thread{padding:0 20px;max-height:46vh;overflow:auto}
+.chat-thread article{border-top:1px solid var(--line);padding:14px 0;font-size:13px}
+.chat-thread p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;margin:8px 0 0;font-size:13px;color:var(--ink)}
+.chat-thread p strong{color:var(--purple);margin-right:10px}
+.chat-thread .chat-exchange{border-left:2px solid var(--line);padding-left:12px;color:var(--dim)}
+@media(max-width:620px){
+ .chat-mode{flex-wrap:wrap;gap:6px}
+ .chat-mode>span{width:100%}
+ .chat-inbox{padding:10px;gap:6px}
+ .chat-inbox strong{width:100%}
+ .chat-question{padding:12px}
+ .chat-field label{font-size:14px}
+ .chat-send span{font-size:11px;flex:1;min-width:120px}
+ .chat-thread{padding:0 12px}
+ .chat-history summary{padding:12px}
+}

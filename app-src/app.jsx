@@ -11,6 +11,7 @@ import {Projects,ProjectLinks,Records,shortName} from './projects'
 import {Settings2,SlidersHorizontal,BookOpen,ScrollText,Folders,Layers} from 'lucide-react'
 import {Agents,accessNames} from './agents'
 import {ParallelBar,FileWarnings} from './parallel'
+import {ChatMode,ChatHistory,LiveReply,ChatInbox} from './conversation'
 const roles={
   lead:['主控',BrainCircuit,'拆解需求，调度团队，整合交付','#7255d9','拆解角色技能系统的开发任务，列出依赖和验收标准。'],
   design:['策划',Gamepad2,'玩法设计、数值与规则','#d48628','设计一个能在战斗中打断的蓄力技能，列出数值和边界条件。'],
@@ -21,7 +22,8 @@ const roles={
   review:['审查',ScanSearch,'代码质量与风险检查','#3788a7','审查当前项目脚本的资源释放、空引用和性能风险。']
 }
 const ids=Object.keys(roles)
-const labels={running:'运行中',done:'已完成',stopped:'已停止',failed:'失败',queued:'等待中',idle:'空闲'}
+const statusOf=t=>t?.awaitingReply||t?.question?'waiting':t?.status
+const labels={waiting:'等待回复',running:'运行中',done:'已完成',stopped:'已停止',failed:'失败',queued:'等待中',idle:'空闲'}
 const tabs=['工作记录','文件变更','执行结果']
 const busy=t=>t&&['running','queued'].includes(t.status)
 const time=(ts,date=false)=>new Date(ts).toLocaleString('zh-CN',{month:date?'2-digit':undefined,day:date?'2-digit':undefined,hour:'2-digit',minute:'2-digit',second:date?undefined:'2-digit',hour12:false})
@@ -49,11 +51,11 @@ function Sheet({title,onClose,children}){
 }
 function Progress({t}){
  const count=t.steps.filter(s=>s.status==='completed').length
- return <div className="progress"><div className="between"><h3>工作进度</h3><span className="muted">{t.steps.length?count+' / '+t.steps.length+' 已完成':labels[t.status]}</span></div>
+ return <div className="progress"><div className="between"><h3>工作进度</h3><span className="muted">{t.steps.length?count+' / '+t.steps.length+' 已完成':labels[statusOf(t)]}</span></div>
  {t.steps.length?<><div className="track"><div style={{width:100*count/t.steps.length+'%'}}/></div>
- <div className="steps">{t.steps.map((s,i)=><div key={i} className={cls('step',s.status,busy(t)&&'active')}><i>{s.status==='completed'&&<Check size={12}/>}</i>{s.step}</div>)}</div></>:<div className="hint">{busy(t)?'等待 Agent 返回计划，可在下方查看工作记录。':'这项任务没有单独的步骤计划。'}</div>}</div>
+ <div className="steps">{t.steps.map((s,i)=><div key={i} className={cls('step',s.status,busy(t)&&'active')}><i>{s.status==='completed'&&<Check size={12}/>}</i>{s.step}</div>)}</div></>:<div className="hint">{t.question?'请在下方回答问题，Agent 收到回复后会继续。':busy(t)?'等待 Agent 返回计划，可在下方查看工作记录。':'这项任务没有单独的步骤计划。'}</div>}</div>
 }
-function Details({t,tab,setTab,stop,go,all,sim,Sheet,changed,retry,reviewDraft,editReview}){
+function Details({t,tab,setTab,stop,go,all,sim,Sheet,changed,retry,quote,reviewDraft,editReview}){
  const [copied,setCopied]=use(false),[proposing,propose]=use(false),[submitted,mark]=use(false)
  const finished=!sim&&t.status==='done'
  const [opened,remember]=use(false),[checked,observe]=use('')
@@ -64,22 +66,26 @@ function Details({t,tab,setTab,stop,go,all,sim,Sheet,changed,retry,reviewDraft,e
  {t.peer&&<button className="link" onClick={()=>go(t.peer.role,t.peer.id)}>查看{roles[t.peer.role][0]}独立复核<ArrowUpRight/></button>}
  {t.parent&&<button className="link" onClick={()=>go('lead',t.parent)}><ChevronLeft/>查看团队任务</button>}
  <section className="card task">
- <div className="between"><span className="eyebrow">当前任务</span><div className="row"><Status value={t.status}/>{finished&&<button className="option on" onClick={()=>setTab(3)}><CheckCheck/>{verdictNames[checked]||(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</button>}{busy(t)&&!sim&&<button className="stop" onClick={stop}><Square size={11} fill="currentColor"/>停止{t.parent?'整组':''}</button>}</div></div>
+ <div className="between"><span className="eyebrow">当前任务{t.round?' · 第 '+t.round+' 轮':''}</span><div className="row"><Status value={statusOf(t)}/>{finished&&<button className="option on" onClick={()=>setTab(3)}><CheckCheck/>{verdictNames[checked]||(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</button>}{busy(t)&&!sim&&<button className="stop" onClick={stop}><Square size={11} fill="currentColor"/>停止{t.parent?'整组':''}</button>}</div></div>
  <h2 className="prompt">{t.prompt}</h2><div className="meta"><Clock3/>{time(t.created,true)}<em/> {sim?'示例任务':t.local?'本机合成':t.team?'团队协作':t.fullAccess?'完全权限':t.writable?'允许写入':'只读任务'}</div>
  {t.context&&<div className="am-snapshot">项目资料 v{t.context.revision} · {t.context.enabled} 条知识 · {t.context.hasRules?'已加载开发规范':'暂无开发规范'}</div>}
  {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
+ {t.question&&<button className="link chat-jump" onClick={()=>{const el=document.getElementById('chat-reply');el?.scrollIntoView({block:'nearest'});el?.querySelector('textarea')?.focus()}}>回答问题<ArrowUpRight size={15}/></button>}
  <FileWarnings task={t} roles={roles}/>
  {!t.local&&<Progress t={t}/>}
  {t.status==='done'&&!sim&&t.path&&<div className="wf-promote">{submitted
    ?<button className="link" onClick={()=>go('inbox')}><Check/>已加入待审核 · 查看</button>
    :<button className="link" onClick={()=>propose(true)}><Plus/>提为知识候选</button>}</div>}
  {proposing&&<Propose t={t} Sheet={Sheet} close={()=>propose(false)} finish={()=>{propose(false);mark(true)}}/>}
- {sub.length>0&&<div className="children">{sub.map(s=><button className="pill" key={s.id} onClick={()=>go(s.role,s.id)}><Status value={s.status} dot/>{roles[s.role][0]}<ArrowUpRight/></button>)}</div>}
+ {sub.length>0&&<div className="children">{sub.map(s=><button className="pill" key={s.id} onClick={()=>go(s.role,s.id)}><Status value={statusOf(s)} dot/>{roles[s.role][0]}<ArrowUpRight/></button>)}</div>}
  </section>
  {!!t.audio?.length&&<AudioResults t={t} go={go} Sheet={Sheet} key={t.id}/>}
  <section className="card output"><div className="tabs">{(finished?[...tabs,'任务验收']:tabs).map((name,i)=><button className={cls(i===tab&&'selected')} key={name} onClick={()=>setTab(i)}>{name}{i===1&&t.diff&&<b/>}</button>)}{content&&<button className="icon" title="复制内容" onClick={async()=>{try{await navigator.clipboard.writeText(content);setCopied(true);setTimeout(()=>setCopied(false),1800)}catch{window.getSelection()?.selectAllChildren(document.querySelector('.output pre'))}}}>{copied?<Check/>:<Copy/>}</button>}</div>
  {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel task={t} visible={tab===3} observe={observe} Sheet={Sheet} draft={reviewDraft} edit={editReview} changed={changed} retry={retry}/>}</div>}
- {tab===3&&finished?null:tab===0?<div className="logs">{t.logs.slice().reverse().map((line,i)=><div key={i}><time>{time(line.at)}</time><i/>{line.text}</div>)}</div>:content?<pre>{tab===1?content.split('\n').map((s,i)=><div key={i} className={s.startsWith('+')?'add':s.startsWith('-')?'del':''}>{s||' '}</div>):content}</pre>:<div className="empty">{tab===1?<><FileCode2/>这项任务暂无文件差异</>:<><Terminal/>{busy(t)?'执行结束后在这里查看结果':'没有返回执行结果'}</>}</div>}
+ {tab===3&&finished?null:tab===0?<div className="logs">{t.logs.slice().reverse().map((line,i)=><div key={i}><time>{time(line.at)}</time><i/><div className="chat-line">{line.text}
+   {!sim&&!t.local&&!t.question&&(!busy(t)||t.canSteer)&&!line.text.startsWith('等待回复 · ')&&(line.commentary||/[?？]$/.test(line.text.trim()))&&
+    <button className="link chat-quote" aria-label="引用工作记录并回复" onClick={()=>quote(line.text)}>回复</button>}
+   </div></div>)}</div>:content?<pre>{tab===1?content.split('\n').map((s,i)=><div key={i} className={s.startsWith('+')?'add':s.startsWith('-')?'del':''}>{s||' '}</div>):content}</pre>:<div className="empty">{tab===1?<><FileCode2/>这项任务暂无文件差异</>:<><Terminal/>{busy(t)?'执行结束后在这里查看结果':'没有返回执行结果'}</>}</div>}
  </section></>
 }
 function Project({data,close,update}){
@@ -107,7 +113,8 @@ function App(){
  const [live,setLive]=use(null),[demo,setDemo]=use(false),[page,setPage]=use('home'),[id,select]=use(null),[item,setItem]=use(null),[tab,setTab]=use(0)
  const [modal,show]=use(''),[error,fail]=use(''),[drawer,toggle]=use(false),[dark,theme]=use(false),[sending,wait]=use(false)
  const [savingParallel,setSavingParallel]=use(false)
- const [taskSetup,setSetup]=use({}),[includeAudio,addAudio]=use(false),[makeSound,setSound]=use(true)
+ const [destinations,remember]=use({}),[replyDrafts,holdReply]=use({})
+ const [taskSetup,setSetup]=use({}),[includeAudio,addAudio]=use(false),[soundChoices,selectSound]=use({})
  const [inputs,edit]=use({}),[team,group]=use(false),[grant,allow]=use(null),[spinning,spin]=use(false)
  const input=useRef(), main=useRef(), epoch=useRef(0), busyPoll=useRef(false), approval=useRef()
  const [managed,setManaged]=use('lead'),[globalMode,setGlobal]=use(false)
@@ -150,16 +157,53 @@ function App(){
    })
  }
  const active=tasks.filter(t=>busy(t)&&!t.parent)
- const inputKey=JSON.stringify([currentPath,role])
- const settingsFor=(group,audio)=>JSON.stringify([inputKey,group,audio])
+ const roleKey=JSON.stringify([currentPath,role])
+ const selectable=!!detail&&!demo&&!busy(detail)&&!detail.local
+ const destination=destinations[roleKey]
+ const followId=selectable&&destination?.id===detail.id&&destination.follow?detail.id:''
+ const freshKey=JSON.stringify([currentPath,role,''])
+ const inputKey=followId?JSON.stringify([currentPath,role,followId]):freshKey
+ const makeSound=soundChoices[inputKey]??(followId?(detail.renderAudio??!!detail.audio?.length):true)
+ const setSound=(value,key=inputKey)=>selectSound(old=>({...old,[key]:value}))
+ const settingsFor=(group,audio,key=inputKey)=>JSON.stringify([key,group,audio])
  const settingsKey=settingsFor(team,includeAudio)
- const runOptions=taskSetup[settingsKey]||{}
+ const runOptions=taskSetup[settingsKey]||(followId&&detail.knowledgeIds?{knowledgeIds:detail.knowledgeIds}:{})
  const setOptions=options=>setSetup(prev=>({...prev,[settingsKey]:options}))
  const countInbox=n=>setLive(old=>old?.path===currentPath?{...old,candidateCount:n}:old)
- const draft=inputs[inputKey]||'',text=s=>edit(x=>({...x,[inputKey]:s}))
+ const noteKey=JSON.stringify([currentPath,focus,'note'])
+ const recovered=followId&&!Object.hasOwn(inputs,inputKey)?replyDrafts[noteKey]?.[0]||'':''
+ const draft=inputs[inputKey]??recovered,text=s=>edit(x=>({...x,[inputKey]:s}))
+ function quote(line){
+  const prefix='关于「'+line.trim()+'」\n'
+  const live=busy(detail)
+  const key=JSON.stringify([currentPath,role,detail.id])
+  const old=live?replyDrafts[noteKey]?.[0]||'':inputs[key]??replyDrafts[noteKey]?.[0]??''
+  const value=old.startsWith(prefix)?old:prefix+old
+  if(value.length>6000){fail('引用后超过 6000 字，请先精简草稿。');return}
+  if(live)holdReply(all=>({...all,[noteKey]:{0:value}}))
+  else{
+    changeMode(true)
+    edit(all=>({...all,[key]:value}))
+  }
+  requestAnimationFrame(()=>{
+    const el=live?document.getElementById('reply-0'):input.current
+    el?.focus();el?.setSelectionRange(value.length,value.length)
+  })
+ }
  const setProject=d=>{epoch.current++;setLive(d);select(null);setItem(null);setGlobal(false);go('home')}
- function go(p,newID=null){
-  setPage(p);select(newID);setTab(0);toggle(false);show('');fail('');allow(null);group(false);addAudio(false);setSound(true)
+ function changeMode(follow){
+  if(!selectable||!!followId===follow)return
+  remember(old=>({...old,[roleKey]:{id:detail.id,follow}}))
+  select(detail.id);fail('');allow(null);group(false);addAudio(false)
+ }
+ function go(p,newID=null,fresh=false){
+  if(ids.includes(p)&&!demo){
+    const key=JSON.stringify([currentPath,p])
+    const target=newID||tasks.find(t=>t.role===p&&t.awaitingReply)?.id||tasks.find(t=>t.role===p&&busy(t)&&!t.parent)?.id
+    if(target||fresh)remember(old=>({...old,[key]:{id:target||null,follow:!!target}}))
+    newID=target||(!fresh&&destinations[key]?.id)||null
+  }
+  setPage(p);select(newID);setTab(0);toggle(false);show('');fail('');allow(null);group(false);addAudio(false)
   main.current?.scrollTo(0,0)
  }
  async function poll(){
@@ -188,6 +232,12 @@ function App(){
   spin(true);fail('')
   try{const next=await rpc('refresh');if(next.path!==live.path)setProject(next);else setLive(next)}catch(e){fail(e.message)}finally{spin(false)}
  }
+ async function refreshChat(){
+  const key=focus
+  const next=await rpc('detail',{id:key,path:currentPath})
+  setItem(old=>old?.id===key?next:old)
+  await poll()
+ }
  async function changeParallel(enabled){
   if(savingParallel||demo)return
   setSavingParallel(true);fail('')
@@ -206,8 +256,8 @@ function App(){
   wait(true);fail('');show('')
   try{
    const {criteria,verifyEntries,knowledgeIds,learn,visual,independent}=runOptions
-   const r=await rpc('start',{path:data.path,criteria,verifyEntries,knowledgeIds,learn,visual:visual?.base64,independent,confirmImage:!!visual&&confirmed,includeAudio:team&&includeAudio,renderAudio:makeSound,contextRevision:runOptions.contextRevision??data.context?.revision,contextToken:runOptions.contextToken??data.context?.token,role,prompt:draft,team,writable:write,fullAccess,revisions:data.agents?Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision])):undefined,branch:write?data.project?.git?.branch:undefined})
-   epoch.current++;text('');setOptions({});go(role,r.id)
+   const r=await rpc('start',{path:data.path,continueFrom:followId||undefined,criteria,verifyEntries,knowledgeIds,learn,visual:visual?.base64,independent,confirmImage:!!visual&&confirmed,includeAudio:team&&includeAudio,renderAudio:makeSound,contextRevision:runOptions.contextRevision??data.context?.revision,contextToken:runOptions.contextToken??data.context?.token,role,prompt:draft,team,writable:write,fullAccess,revisions:data.agents?Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision])):undefined,branch:write?data.project?.git?.branch:undefined})
+   epoch.current++;text('');setOptions({});setSound(undefined);go(role,r.id)
   }catch(e){fail(e.message)}finally{wait(false)}
  }
  async function stop(){
@@ -220,10 +270,10 @@ function App(){
  const knowledgeIssue=data.context?.error||data.context?.issues?.[0]
  const single=!demo&&!team&&!runOptions.visual
  const configuredFull=single&&settings?.access==='full'
- const fullAccess=configuredFull&&grant!==false
+ const fullAccess=configuredFull&&(grant===null?(!followId||!!detail.fullAccess):grant)
  const write=fullAccess||(single&&eligible&&grant===true)
  const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
- const approvalKey=JSON.stringify([data.path,role,settings?.revision,project?.git?.branch,fullAccess,write,team,includeAudio,makeSound,!!runOptions.visual,draft])
+ const approvalKey=JSON.stringify([data.path,role,followId,settings?.revision,project?.git?.branch,fullAccess,write,team,includeAudio,makeSound,!!runOptions.visual,draft])
  const openProject=()=>{if(!demo){toggle(false);show('project')}}
  const heading=({projects:'项目管理',knowledge:'项目知识库',inbox:'知识审核',rules:'开发规范'})[page]||(page==='agents'?'Agent 管理':page==='home'?'团队总览':page==='history'?'任务记录':page==='git'?'项目变更':'Unity '+roles[role][0]+' Agent')
  const recent=tasks.filter(t=>!t.parent)
@@ -234,23 +284,26 @@ function App(){
  function retryTask(record){
    const criteria=record.criteria.filter(c=>!c.entryId).map(c=>c.label)
    const reason=record.items.map((item,i)=>item.status!=='pass'?record.criteria[i].label+' · '+item.evidence:'').filter(Boolean)
-   if(draft.trim()){fail('输入框还有未发送的内容，请先保留或清空草稿。');input.current?.focus();return}
+   if(inputs[freshKey]?.trim()){fail('新对话还有未发送的内容，请先保留或清空草稿。');input.current?.focus();return}
    const nextTeam=!!detail.team,nextAudio=nextTeam&&!!detail.includeAudio
    const options={criteria,lines:criteria.join('\n'),verifyEntries:record.criteria.some(c=>c.entryId)}
    // A retry should never attach more project knowledge than the reviewed run.
    if(record.revision!==undefined)options.knowledgeIds=record.knowledge.map(e=>e.id)
-   setSetup(prev=>({...prev,[settingsFor(nextTeam,nextAudio)]:options}))
+   changeMode(false)
+   setSetup(prev=>({...prev,[settingsFor(nextTeam,nextAudio,freshKey)]:options}))
    group(nextTeam);addAudio(nextAudio);allow(false)
-   if(detail.role==='audio')setSound(!!detail.audio?.length)
+   if(detail.role==='audio')setSound(!!detail.audio?.length,freshKey)
    const request=[detail.prompt,reason.length?'复验要求':null,...reason].filter(Boolean).join('\n')
-   text(request.slice(0,6000))
+   edit(old=>({...old,[freshKey]:request.slice(0,6000)}))
    fail([request.length>6000?'内容超过 6000 字，仅带入前 6000 字。请对照退回记录补充。':'',
      record.files.some(f=>f.supplied)?'截图不会自动再次发送，需要读图时请在「知识与验收」中重新选择。':''].join(''))
    setTab(2);input.current?.focus()
  }
- const TaskList=({items})=><div className="card list">{items.map(t=><button key={t.id} onClick={()=>go(t.role,t.id)}><Icon role={t.role} size={16}/><div><strong>{t.prompt}</strong><small>{roles[t.role][0]} Agent · {time(t.created,true)}{t.parent?' · 子任务':t.team?' · 团队协作':''}{t.fullAccess&&' · 完全权限'}{t.hasConflicts&&<span className="parallel-badge"> · 文件冲突提醒</span>}{t.status==='done'&&' · '+(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</small></div><Status value={t.status}/><ChevronRight/></button>)}{!items.length&&<div className="empty"><ClipboardList/>当前项目暂无任务</div>}</div>
+ const TaskList=({items})=><div className="card list">{items.map(t=><button key={t.id} onClick={()=>go(t.role,t.id)}><Icon role={t.role} size={16}/><div><strong>{t.prompt}</strong><small>{roles[t.role][0]} Agent · {time(t.created,true)}{t.parent?' · 子任务':t.team?' · 团队协作':''}{t.fullAccess&&' · 完全权限'}{t.round&&' · 第 '+t.round+' 轮'}{t.hasConflicts&&<span className="parallel-badge"> · 文件冲突提醒</span>}{t.status==='done'&&' · '+(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</small></div><Status value={statusOf(t)}/><ChevronRight/></button>)}{!items.length&&<div className="empty"><ClipboardList/>当前项目暂无任务</div>}</div>
  const warning=(data.parallelRuns||[]).find(run=>run.conflicts.length)
  const Composer=<div className="composer">
+  {selectable&&<ChatMode task={detail} following={!!followId} change={changeMode}/>}
+  {recovered&&<div className="notice am-advice" role="status">任务已结束，未发送的补充已保留为追问草稿。</div>}
   {!demo&&<ParallelBar data={data} roles={roles} active={active} role={role} draft={draft}
    request={{selected:runOptions.independent?['art','review']:[role],team,writable:write,fullAccess}}
    saving={savingParallel} sending={sending} change={changeParallel}/>}
@@ -259,10 +312,10 @@ function App(){
    {project?.git?.reason&&<div>{project.git.reason}。请保留已有改动并遵守项目规则。</div>}
   </div></div>}
   {write&&!canWrite&&<div className="notice am-risk am-advice" role="status"><ShieldAlert/><span>项目写入暂不可用。{project?.git?.reason||'请检查工作区和 Force Text'}。可切换为只读。</span><button className="link" disabled={spinning} onClick={refresh}>重新检查</button></div>}
-  <textarea ref={input} placeholder={'给'+roles[role][0]+' Agent 分配任务…'} maxLength={6000} value={draft} disabled={sending} rows={2} onChange={e=>text(e.target.value)}
+  <textarea ref={input} placeholder={followId?'继续和'+roles[role][0]+' Agent 对话…':'给'+roles[role][0]+' Agent 分配任务…'} maxLength={6000} value={draft} disabled={sending} rows={2} onChange={e=>text(e.target.value)}
    onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
   <div className="between"><div className="row choices"><span className={cls('subtle',fullAccess&&'am-risk')} title={fullAccess?[data.path||data.scratch,project?.git?.reason].filter(Boolean).join('\n'):undefined}>{fullAccess?<ShieldAlert/>:<LockKeyhole/>}{fullAccess?'完全权限':write?'项目写入':settings?.access==='isolated'?'独立目录':'只读'}</span>
-   {role==='lead'&&<button className={cls('option',team&&'on')} onClick={()=>{allow(false);group(!team);addAudio(false)}} title="5 个阶段，默认 7 次 Codex，可选音效"><UsersRound/>{team?'团队协作 · '+(includeAudio?8:7)+' 次':'团队协作'}{team&&<Check/>}</button>}
+   {role==='lead'&&!followId&&<button className={cls('option',team&&'on')} onClick={()=>{allow(false);group(!team);addAudio(false)}} title="5 个阶段，默认 7 次 Codex，可选音效"><UsersRound/>{team?'团队协作 · '+(includeAudio?8:7)+' 次':'团队协作'}{team&&<Check/>}</button>}
    {team&&<button className={cls('option',includeAudio&&'on')} aria-pressed={includeAudio} onClick={()=>addAudio(!includeAudio)}><AudioLines/>含音效{includeAudio&&<Check/>}</button>}
    {role==='audio'&&<button className={cls('option',makeSound&&'on')} aria-pressed={makeSound} onClick={()=>setSound(!makeSound)} title="控制本次是否启用工作台合成器，文件访问以权限标记为准"><AudioLines/>{makeSound?'生成 WAV':write?'不合成 WAV':'仅咨询'}</button>}
    <button aria-label="知识与验收" className={cls('option',Object.keys(runOptions).length&&'on')} onClick={()=>show('setup')}><ClipboardList/>知识与验收{runOptions.criteria?.length>0&&' · '+runOptions.criteria.length}{runOptions.learn&&<Check/>}{runOptions.visual&&(runOptions.independent?' · 双人审图':' · 已选图')}</button>
@@ -280,7 +333,7 @@ function App(){
    <button className={page==='home'?'current':''} onClick={()=>demo?simulate(false):go('home')}><LayoutGrid/>团队总览</button>
    <button className={page==='agents'?'current':''} onClick={()=>manage(managed)}><SlidersHorizontal/>Agent 管理</button>
    <div className="caption">Agent 团队</div>
-   {ids.map(k=><div className={'role-slot'+(page===k?' current':'')} key={k}><button onClick={()=>{if(demo&&k!=='code')setDemo(false);go(k)}}><Icon role={k} size={16}/>{roles[k][0]} Agent<Status dot value={tasks.find(t=>t.role===k&&busy(t))?.status}/></button>
+   {ids.map(k=><div className={'role-slot'+(page===k?' current':'')} key={k}><button onClick={()=>{if(demo&&k!=='code')setDemo(false);go(k)}}><Icon role={k} size={16}/>{roles[k][0]} Agent<Status dot value={statusOf(tasks.find(t=>t.role===k&&t.awaitingReply)||tasks.find(t=>t.role===k&&busy(t)))}/></button>
    <button className="icon" title={'编辑'+roles[k][0]+' Agent'} aria-label={'编辑'+roles[k][0]+' Agent'} onClick={()=>manage(k)}><Settings2/></button></div>)}
    <div className="caption">项目</div>
    <button className={page==='knowledge'||page==='inbox'?'current':''} onClick={()=>{setDemo(false);go('knowledge')}}><BookOpen/>项目知识库{!!data.candidateCount&&<b className="wf-badge" title="待审核">{data.candidateCount}</b>}{docDraft&&<i className="ws-unsaved"/>}</button>
@@ -293,7 +346,7 @@ function App(){
   <div className="connection"><i className={data.codex.available?'green':''}/>Codex {data.codex.available?'本机就绪':'未就绪'}</div></div>
  </aside>
  <div className="workspace">
-  <header><button className="icon menu" title="切换侧栏" onClick={()=>toggle(!drawer)}><PanelLeft/></button><div className="row crumb"><Layers3/>{heading}{ids.includes(page)&&<Status value={current?.status}/>}</div>
+  <header><button className="icon menu" title="切换侧栏" onClick={()=>toggle(!drawer)}><PanelLeft/></button><div className="row crumb"><Layers3/>{heading}{ids.includes(page)&&<Status value={statusOf(detail||current)}/>}</div>
    <div className="tools">{demo?<button className="primary" onClick={()=>simulate(false)}>退出示例</button>:<>
     {ids.includes(page)&&<button className="icon" title={'编辑当前 Agent'} onClick={()=>manage(role)}><Settings2/></button>}
     <button className="connection" title={data.unity.detail} onClick={openProject}><i className={data.unity.matched?'green':''}/>Unity CLI {data.unity.matched?'已连接':data.unity.online&&!data.path&&data.unity.count?data.unity.count+' 个编辑器':data.unity.online?'待匹配':'未连接'}</button>
@@ -306,12 +359,13 @@ function App(){
      <TriangleAlert/><span>{knowledgeIssue}</span><button className="link" onClick={()=>go('knowledge')}>检查知识库</button>
    </div>}
    {(error||data.issue||!data.codex.available)&&<div className="notice warning"><TriangleAlert/>{error||data.issue||data.codex.detail||'请检查 Codex 登录状态'}<button className="icon" title="关闭" onClick={()=>fail('')}><X/></button></div>}
+   {!demo&&<ChatInbox items={tasks.filter(t=>t.awaitingReply&&t.id!==focus)} roles={roles} go={go}/>}
    {page==='projects'?<Projects key={currentPath} data={data} openProject={openProject} update={setProject} go={go} manage={manage} hasDraft={!!docDraft}/>
    :page==='knowledge'||page==='rules'||page==='inbox'?<>
     <div className="ws-doc-tabs"><button aria-pressed={page==='knowledge'} onClick={()=>go('knowledge')}><BookOpen/>项目知识库</button>{currentPath&&<button aria-pressed={page==='inbox'} onClick={()=>go('inbox')}><CheckCheck/>待审核{data.candidateCount?' · '+data.candidateCount:''}</button>}<button aria-pressed={page==='rules'} onClick={()=>go('rules')}><ScrollText/>开发规范</button></div>
     {page==='inbox'?<InboxPage path={currentPath} key={currentPath} Sheet={Sheet} go={go} dirty={!!docDraft} apply={applyDocs} count={countInbox}/>:<Knowledge path={currentPath} projectName={shortName(currentPath)} kind={page} summary={data.context} openProject={openProject} Sheet={Sheet} draft={docDraft} setDraft={setDocDraft} onSaved={applyDocs}/>}
    </>:page==='agents'?<Agents key={currentPath+'|'+bucket} path={currentPath} projectName={shortName(currentPath)} global={global} setGlobal={setGlobal}
-    role={managed} allRoles={roles} Icon={Icon} Sheet={Sheet} selectRole={setManaged} meta={global?data.templates:data.agents} apply={applyAgents} drafts={drafts} setDrafts={setDrafts} goRole={()=>go(managed)} online={data.unity.matched} openProject={openProject}/>:page==='home'?<>
+    role={managed} allRoles={roles} Icon={Icon} Sheet={Sheet} selectRole={setManaged} meta={global?data.templates:data.agents} apply={applyAgents} drafts={drafts} setDrafts={setDrafts} goRole={()=>go(managed,null,true)} online={data.unity.matched} openProject={openProject}/>:page==='home'?<>
     <div className="between title ws-title"><div><h1>团队总览</h1><p>{shortName(currentPath)} <em/> {ids.length} 个 Agent <em/> {active.length} 项运行中</p></div>
      <button className="outline" onClick={()=>go('projects')}><FolderCog/>项目管理</button></div>
     {currentPath?<ProjectLinks data={data} manage={manage} go={go} hasDraft={!!docDraft}/>:<button className="ws-connect" onClick={openProject}><FolderOpen/><span>连接项目</span><small>载入独立的 Agent 配置、资料与历史</small><ChevronRight/></button>}
@@ -326,7 +380,7 @@ function App(){
     <div className="between section-title"><h3>团队成员</h3><button className="link" onClick={()=>manage(managed)}><SlidersHorizontal/>Agent 管理<ChevronRight/></button></div>
     <div className="grid">{ids.map(k=>{
       const last=tasks.find(t=>t.role===k&&busy(t))
-      return <button key={k} className="card member" onClick={()=>go(k)}><div className="between"><Icon role={k}/><Status value={last?.status}/></div><strong>{roles[k][0]} Agent <ArrowUpRight/></strong><small>{last?.prompt||roles[k][2]}</small></button>
+      return <button key={k} className="card member" onClick={()=>go(k)}><div className="between"><Icon role={k}/><Status value={statusOf(last)}/></div><strong>{roles[k][0]} Agent <ArrowUpRight/></strong><small>{last?.prompt||roles[k][2]}</small></button>
     })}</div>
     {recent.length>0&&<><div className="between section-title"><h3>最近任务</h3><button className="link" onClick={()=>go('history')}>查看全部<ChevronRight/></button></div><TaskList items={recent.slice(0,5)}/></>}
    </>:page==='history'?<Records key={currentPath} data={data} roles={roles} TaskList={TaskList} go={go}/>:page==='git'?<>
@@ -335,14 +389,24 @@ function App(){
     {project.git.files.length>0&&<pre>{project.git.files.join('\n')}</pre>}</section>:<div className="card empty"><FolderGit2/>连接 Unity 项目后可查看 Git 状态</div>}
     <div className="between section-title"><h3>允许写入的任务</h3></div><TaskList items={tasks.filter(t=>t.writable)}/>
    </>:<>
-    {detail?<Details key={detail.id} reviewDraft={reviews[reviewKey]} editReview={editReview} changed={updateVerdict} retry={retryTask} Sheet={Sheet} t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:role==='audio'?<SoundLab key={currentPath} path={currentPath} go={go}/>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
+    {detail?<Details key={detail.id} quote={quote} reviewDraft={reviews[reviewKey]} editReview={editReview} changed={updateVerdict} retry={retryTask} Sheet={Sheet} t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:role==='audio'?<SoundLab key={currentPath} path={currentPath} go={go}/>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
     <button className="suggest" onClick={()=>{text(roles[role][4]);input.current?.focus()}}>{roles[role][4]}<ArrowUpRight/></button>
     {role==='code'&&<button className="link" onClick={()=>simulate(true)}><MonitorPlay/>预览技能系统开发示例</button>}</div>}
-    {!demo&&<div className="bottom">{role==='audio'&&detail&&<button className="link" onClick={()=>show('sound')}><AudioLines/>本机合成</button>}{settings&&<button className="am-current" onClick={()=>manage(role)}><Settings2/>{settings.model||'默认模型'} · {settings.skills} Skills · {settings.pipeline&&'Unity CLI · '}{settings.mcp.length} MCP · 配置为{accessNames[settings.access]}</button>}{Composer}<small>每次发送创建独立任务 · {project&&settings?.access!=='isolated'?projectName(project):'独立空间'} · {data.platform==='darwin'?'⌘':'Ctrl'} + Enter 发送</small></div>}
+    {!demo&&detail&&!detail.local&&<ChatHistory key={'history'+detail.id} task={detail} roleName={roles[role][0]} go={go}/>}
+    {!demo&&(!focus||detail)&&<div className="bottom">
+      {role==='audio'&&detail&&<button className="link" onClick={()=>show('sound')}><AudioLines/>本机合成</button>}
+      {settings&&<button className="am-current" onClick={()=>manage(role)}><Settings2/>{settings.model||'默认模型'} · {settings.skills} Skills · {settings.pipeline&&'Unity CLI · '}{settings.mcp.length} MCP · 配置为{accessNames[settings.access]}</button>}
+      {busy(detail)?<LiveReply task={detail} roleName={roles[role][0]} drafts={replyDrafts} changeDraft={holdReply}
+         refresh={refreshChat} key={detail.id+':'+(detail.question?.id||'note')}>
+        <ParallelBar data={data} roles={roles} active={active} role={role} draft="" live
+          saving={savingParallel} sending={sending} change={changeParallel}/>
+      </LiveReply>:Composer}
+      <small>{busy(detail)?'回复保留当前权限':followId?'仅续接本角色的文字记录 · 本轮单独验收':'新对话 · 不带入旧消息'} · {project&&settings?.access!=='isolated'?projectName(project):'独立空间'} · {data.platform==='darwin'?'⌘':'Ctrl'} + Enter 发送</small>
+    </div>}
    </>}
   </div></main>
  </div>
- {modal==='setup'&&<TaskSetup data={data} role={role} team={team} includeAudio={includeAudio} options={runOptions}
+ {modal==='setup'&&<TaskSetup data={data} role={role} following={!!followId} team={team} includeAudio={includeAudio} options={runOptions}
   close={()=>show('')} Sheet={Sheet} apply={value=>{if(value.visual)allow(false);setOptions(value);show('')}}/>}
  {modal==='sound'&&<Sheet title="新建音效" onClose={()=>show('')}><SoundLab path={currentPath} go={go}/></Sheet>}
  {modal==='project'&&<Project data={data} close={()=>show('')} update={setProject}/>}

@@ -16,7 +16,7 @@ export function RoleScope({value=[],change}){
     {roleKeys.map(k=><button className="wf-choice" aria-pressed={value.includes(k)} key={k} onClick={()=>toggle(k)}>{roleNames[k]}</button>)}
   </div>
 }
-export function TaskSetup({data,role,team,includeAudio,options,apply,close,Sheet}){
+export function TaskSetup({data,role,following,team,includeAudio,options,apply,close,Sheet}){
   const [value,set]=useState(options), [doc,load]=useState(),[err,fail]=useState(''),[query,search]=useState('')
   const [reading,wait]=useState(false),[pictureError,invalidImage]=useState('')
   const visualRole=role==='art'||role==='review'
@@ -68,7 +68,7 @@ export function TaskSetup({data,role,team,includeAudio,options,apply,close,Sheet
             <div><small>确认发送后会把此预览交给 Codex，保留为验收依据。请先检查清晰度和敏感信息。</small>
               <button className="link" onClick={()=>edit({visual:undefined,independent:false})}>移除截图</button></div>
           </div>
-          {role==='art'&&<>
+          {role==='art'&&!following&&<>
             <label className="wf-tick"><input type="checkbox" checked={paired} disabled={!canPair&&!paired}
               onChange={e=>edit({independent:e.target.checked})}/>审查 Agent 独立复核</label>
             <small>{!canPair?'独立复核要求两位角色均可只读访问项目，或切换到独立空间。':paired?'分别发起 2 次只读请求，仅带入共同适用的知识。两份结论独立生成。':'勾选后审查和美术分别读图，使用两次请求额度。'}</small>
@@ -97,7 +97,7 @@ export function TaskSetup({data,role,team,includeAudio,options,apply,close,Sheet
         <button className="primary" disabled={invalid||reading||(attached&&!doc)||(paired&&!canPair)}
           onClick={()=>apply({lines:criteria.join('\n'),criteria,...(value.visual&&{visual:value.visual,independent:paired}),...(attached&&{
             contextToken:doc.token,contextRevision:doc.revision,
-            knowledgeIds:value.knowledgeIds?ids:undefined,learn:!!value.learn,verifyEntries:!!ids.length&&!!value.verifyEntries
+            knowledgeIds:following||value.knowledgeIds?ids:undefined,learn:!!value.learn,verifyEntries:!!ids.length&&!!value.verifyEntries
           })})}>应用本次设置</button></div>
     </div>
   </Sheet>
