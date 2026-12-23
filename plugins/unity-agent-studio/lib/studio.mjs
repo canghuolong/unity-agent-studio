@@ -18,6 +18,7 @@ import { synth, soundBank, temporarySounds, audioTurn } from './sound.mjs'
 import { createContext } from './context.mjs'
 import {projectMemory} from './memory.mjs'
 import {createDesk} from './desk.mjs'
+import {createDrafts} from './drafts.mjs'
 import {createWorkflows} from './workflows.mjs'
 import {customAgents} from './custom-agents.mjs'
 import { createProfiles } from './profiles.mjs'
@@ -68,7 +69,10 @@ export function createStudio(dataDir, services={}) {
   const documents=createContext(db,services.development?{overlay:dataDir}:{})
   const inbox=createInbox(db,documents)
   const editions=createVersions(db,detail)
-  const acceptance=createAcceptance(db,documents,{detail,versions:editions.versions,getSound:sounds.get})
+  const acceptance=createAcceptance(db,documents,{detail,versions:editions.versions,getSound:sounds.get,
+    consumeReview:(t,p)=>drafts.consume(t,'review',p)})
+  const drafts=createDrafts(db,{detail,editions,acceptance,changedDesk:t=>desk.changed(t),
+    settings:()=>({agents:profiles.all(),branch:project?.git?.branch,parallel:parallelEnabled(),context:documents.summary(path).token})})
   const memory=projectMemory(db,{detail,inbox,review:t=>acceptance.dispatch('acceptance.get',t,{},save)})
   function reviewAction(action,t,p,proof){
     const result=acceptance.dispatch(action,t,p,save,proof)
@@ -152,11 +156,24 @@ export function createStudio(dataDir, services={}) {
   }
   let project=null, unity={online:false,matched:false,detail:'正在通过 Unity CLI 检测编辑器'}, codex={available:false,detail:'正在检测 Codex'}, issue='', switching=false
   function save(t){t.updated=Date.now();persist.run(t.id,t.path,t.created,JSON.stringify(t));desk.changed(t)}
+  const childAtRestart=db.prepare('SELECT body FROM tasks WHERE id=? AND project=?')
   for(const {body} of db.prepare("SELECT body FROM tasks WHERE json_extract(body,'$.status') IN ('running','queued')").all()){
     const t=JSON.parse(body);t.status='stopped';delete t.question
     if(t.dispatch){
       t.dispatch.phase='stopped'
-      for(const item of t.dispatch.tasks)if(active(item)){item.status='stopped';item.error='服务已中断'}
+      for(const item of t.dispatch.tasks)if(active(item)){
+        // A child commits before the parent updates its progress. A crash in
+        // that interval must not turn existing deliveries into retries.
+        const saved=item.id&&childAtRestart.get(item.id,t.path)
+        const child=saved&&JSON.parse(saved.body)
+        if(child?.dispatched&&child.parent===t.id&&child.role===item.role&&['done','failed','stopped'].includes(child.status)){
+          item.status=child.status
+          if(child.error)item.error=child.error
+          if(child.profile)item.executedAccess=child.profile.access
+          if(child.conflicts?.length)item.conflicts=child.conflicts
+          if(item.role==='audio'&&child.status==='done'&&child.audio?.length){t.audio=child.audio;t.audioSource=child.id}
+        }else{item.status='stopped';item.error='服务已中断'}
+      }
     }
     log(t,'服务上次中断，未自动重新启动任务');save(t)
   }
@@ -553,6 +570,7 @@ export function createStudio(dataDir, services={}) {
     const origin=profiles,initial=profiles.all()
     function prepare(){
       const next=editions.prepare(p,initial)
+      drafts.check(next.prior,'rework',p)
       if(p.deliveryVersion!==acceptance.delivery.source(p.id).deliveryVersion)
         throw Error('最终版本或验收记录已变更，请重新审核返工清单')
       return next
@@ -606,6 +624,7 @@ export function createStudio(dataDir, services={}) {
     db.exec('SAVEPOINT approve_dispatch')
     try{
       if(change){
+        drafts.consume(source,'rework',p)
         root=create('lead','第 '+change.edition+' 版 · '+change.goal)
         root.dispatch={version:0,seriesId:change.seriesId,edition:change.edition,previousBatchId:source.id,
           criteria:source.dispatch.criteria||[],verifyEntries:source.dispatch.verifyEntries}
@@ -711,6 +730,8 @@ export function createStudio(dataDir, services={}) {
     switch(action){
       case 'state': return state()
       case 'desk.list':checkPath(p);return desk.list(p)
+      case 'desk.visit':checkPath(p);return desk.visit(p)
+      case 'draft.get':case 'draft.save':case 'draft.discard':checkPath(p);return drafts.dispatch(action,p)
       case 'desk.pin':checkPath(p);return desk.pin(p,profiles)
       case 'parallel.set':{
         checkPath(p)

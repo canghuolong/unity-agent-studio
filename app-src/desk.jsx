@@ -77,7 +77,7 @@ export function Directory({data,roles,visible,pins,Icon,go,manage,save}){
 
 export function DeskInbox({data,roles,go,filter,setFilter,time}){
   const {kind,offset}=filter
-  const {counts,revision}=data.desk
+  const {counts,revision,resume}=data.desk
   const [result,put]=useState(null),[error,fail]=useState(''),[tick,retry]=useState(0)
   const key=JSON.stringify([data.path,kind,offset,revision,tick])
   useEffect(()=>{
@@ -95,6 +95,11 @@ export function DeskInbox({data,roles,go,filter,setFilter,time}){
     <div className="between desk-head"><h1>待我处理</h1>
       <button className="primary" onClick={()=>go('create')}><Plus/>新任务</button>
     </div>
+    {resume&&<button className="desk-resume" aria-label="继续上次任务" title={resume.prompt}
+      onClick={()=>go(resume.role,resume.id,false,'tab'+resume.tab)}>
+      <History/><strong>继续上次任务</strong><span>{resume.prompt.split(/[。\n]/,1)[0]||resume.prompt}</span>
+      <small>{resume.status==='review'?'派发清单':['工作记录','文件变更','执行结果','任务验收'][resume.tab]}</small><ChevronRight/>
+    </button>}
     <div className="desk-filter" role="group" aria-label="按待办类型筛选">
       {['',...Object.keys(kinds)].map(k=>{
         const title=k?kinds[k][0]:'全部'
@@ -108,24 +113,24 @@ export function DeskInbox({data,roles,go,filter,setFilter,time}){
         !page?<div className="empty"><LoaderCircle className="spin"/></div>:
         !page.items.length?<div className="desk-clear"><CircleCheck/><div>
           <strong>{kind?'暂无'+kinds[kind][0]+'任务':'待办已清空'}</strong>
-          <p>{kind?'切换到全部查看其他待办。':'Agent 的问题、派发清单和交付会显示在这里。'}</p>
+          <p>{kind?'切换到全部查看其他待办。':'Agent 的问题、派发与返工清单、待验收交付会显示在这里。'}</p>
         </div></div>:page.items.map(row=>{
           const [label,action,Icon]=kinds[row.kind]
           const take=row.pair&&String.fromCharCode(65+row.pair.index)
           const title=row.edition?row.prompt.replace(/^第 \d+ 版 · /,'').split(/[。\n]/,1)[0]||row.prompt:row.prompt
           return <div key={row.id} className={'desk-item '+row.kind+(take?' paired':'')}>
-            <button className="desk-open" onClick={()=>go(row.role,row.id,false,row.kind)}>
+            <button className="desk-open" onClick={()=>go(row.role,row.id,false,row.rework?'draft':row.kind)}>
               <span className="desk-kind"><Icon/>{label}</span>
               <span className="desk-text"><strong title={row.question||row.prompt}>{row.question||title}</strong>
-                <small>{roles[row.role]?.[0]||row.role} Agent{row.edition&&' · 第 '+row.edition+' 版'} · {row.question?row.prompt:time(row.created,true)}</small>
+                <small>{roles[row.role]?.[0]||row.role} Agent{row.edition&&' · 第 '+row.edition+' 版'} · {row.rework?'返工草稿 · ':row.reviewDraft?'验收草稿 · ':''}{row.question?row.prompt:time(row.updated||row.created,true)}</small>
               </span>
-              <span className="desk-action">{action}<ChevronRight/></span>
+              <span className="desk-action">{row.rework?'审核返工':row.reviewDraft?'继续验收':action}<ChevronRight/></span>
             </button>
             {take&&<div className="desk-take">
               <AudioLines/><span>原版 {take}<small>{row.pair.durationMs} ms</small></span>
               <button className="link" onClick={()=>go(row.role,row.id,false,'source')}>基于 {take} 修改<ArrowUpRight/></button>
             </div>}
-            {row.edition>1&&<div className={take?'desk-take':'desk-compare'}>
+            {row.edition>1&&!row.rework&&<div className={take?'desk-take':'desk-compare'}>
               {take&&<><AudioLines/><span>{take} 精修版<small>{row.pair.durationMs} ms</small></span></>}
               <button className="link" onClick={()=>go(row.role,row.id,false,'compare')}><GitCompareArrows/>版本对比</button>
             </div>}

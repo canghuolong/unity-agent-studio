@@ -2,7 +2,10 @@ import manifest from '../plugins/unity-agent-studio/plugin.json'
 export const version=manifest.version
 const inBrowser=location.hostname==='127.0.0.1' && location.protocol==='http:'
 const http=async (url,body,token)=>{
-  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)})
+  const json=JSON.stringify(body)
+  // Large checklists can exceed the browser's keepalive byte limit.
+  const keepalive=body.action==='desk.visit'||body.action==='draft.save'&&new TextEncoder().encode(json).length<60000
+  const r=await fetch(url,{method:'POST',keepalive,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:json})
   const data=await r.json()
   if(!r.ok)throw Error(data.error||'本机服务未响应')
   return data

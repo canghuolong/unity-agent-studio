@@ -129,3 +129,12 @@ export function summarizeDispatch(root,result){
   flow.phase='complete'
   return lines.join('\n')
 }
+
+// Only these fields from an editable draft can enter a dispatch request.
+export function reworkInputs(rows){
+  return rows.map(({role,sourceId,action,feedback,access,renderAudio,clipIndex,refineOnly})=>({
+    role,sourceId,action,...(action!=='keep'&&{feedback,access,...(role==='audio'&&{renderAudio,
+      ...(clipIndex!==''&&{clipIndex:Number(clipIndex)}),
+      ...(refineOnly&&{refineOnly:true})})})
+  }))
+}

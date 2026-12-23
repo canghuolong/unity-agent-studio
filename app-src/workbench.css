@@ -133,3 +133,10 @@
   .desk-switch{max-width:65px}
   .desk-quick .lucide-arrow-up-right{display:none}
 }
+
+.desk-resume{width:100%;display:flex;align-items:center;gap:9px;min-width:0;text-align:left;margin:0 0 14px;padding:10px 13px;color:var(--purple);border:1px solid var(--line);background:var(--card);border-radius:12px;font-size:13px}
+.desk-resume:hover{background:var(--soft)}
+.desk-resume span{flex:1;min-width:0;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:450}
+.desk-resume svg{width:15px;height:15px;flex:none}
+.desk-resume small{font-size:12px}
+@media(max-width:540px){.desk-resume{font-size:12px;gap:6px;padding:10px}.desk-resume svg:last-child{display:none}}

@@ -4,6 +4,7 @@ import {BrainCircuit,Gamepad2,CodeXml,Palette,FlaskConical,ScanSearch,Box,Folder
 import {Navigation,Sections,Shortcuts,Directory,DeskInbox,NewTask,todoCount} from './desk'
 import {rpc,version} from './bridge'
 import {ReviewPanel,verdictNames} from './review'
+import {Editions} from './rework'
 import {TaskSetup,InboxPage,Propose} from './workflow'
 import {AudioLines} from 'lucide-react'
 import {SoundLab,AudioResults} from './sound'
@@ -60,7 +61,7 @@ function Progress({t}){
  {t.steps.length?<><div className="track"><div style={{width:100*count/t.steps.length+'%'}}/></div>
  <div className="steps">{t.steps.map((s,i)=><div key={i} className={cls('step',s.status,busy(t)&&'active')}><i>{s.status==='completed'&&<Check size={12}/>}</i>{s.step}</div>)}</div></>:<div className="hint">{t.question?'请在下方回答问题，Agent 收到回复后会继续。':busy(t)?'等待 Agent 返回计划，可在下方查看工作记录。':'这项任务没有单独的步骤计划。'}</div>}</div>
 }
-function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,reviewDraft,editReview,launch}){
+function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,launch}){
  const roles=React.useContext(ProjectRoles)
  const [copied,setCopied]=use(false),[proposing,propose]=use(false),[submitted,mark]=use(false)
  const finished=!sim&&t.status==='done'
@@ -85,6 +86,8 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,re
  {t.question&&<button className="link chat-jump" onClick={()=>{const el=document.getElementById('chat-reply');el?.scrollIntoView({block:'nearest'});el?.querySelector('textarea')?.focus()}}>回答问题<ArrowUpRight size={15}/></button>}
  <FileWarnings task={t} roles={roles}/>
  {t.dispatch?<DispatchProgress task={t} all={all} go={go} Icon={Icon} data={sim?null:data} Sheet={Sheet}/>:!t.local&&<><Progress t={t}/><DeliveryManifest task={t}/></>}
+ {!sim&&t.dispatch?.approvedAt&&['stopped','failed'].includes(t.status)&&
+   <Editions shortcut={launch} task={t} data={data} go={go} Sheet={Sheet}/>}
  {t.status==='done'&&!sim&&t.path&&<div className="wf-promote">{submitted
    ?<button className="link" onClick={()=>go('inbox')}><Check/>已加入待审核 · 查看</button>
    :<button className="link" onClick={()=>propose(true)}><Plus/>提为知识候选</button>}</div>}
@@ -93,7 +96,7 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,re
  </section>
  {tab!==3&&!!t.audio?.length&&<AudioResults t={t} go={go} Sheet={Sheet} key={t.id}/>}
  <section ref={output} className="card output"><div className="tabs">{(finished?[...tabs,'任务验收']:tabs).map((name,i)=><button className={cls(i===tab&&'selected')} key={name} onClick={i===3?openReview:()=>setTab(i)}>{name}{i===1&&t.diff&&<b/>}</button>)}{content&&<button className="icon" title="复制内容" onClick={async()=>{try{await navigator.clipboard.writeText(content);setCopied(true);setTimeout(()=>setCopied(false),1800)}catch{window.getSelection()?.selectAllChildren(document.querySelector('.output pre'))}}}>{copied?<Check/>:<Copy/>}</button>}</div>
- {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel launch={launch} data={sim?null:data} go={go} task={t} output={output} visible={tab===3} observe={observe} Sheet={Sheet} draft={reviewDraft} edit={editReview} changed={changed} retry={retry}/>}</div>}
+ {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel launch={launch} data={sim?null:data} go={go} task={t} output={output} visible={tab===3} observe={observe} Sheet={Sheet} changed={changed} retry={retry}/>}</div>}
  {tab===3&&finished?null:tab===0?<div className="logs">{t.logs.slice().reverse().map((line,i)=><div key={i}><time>{time(line.at)}</time><i/><div className="chat-line">{line.text}
    {!sim&&!t.local&&!t.question&&(!busy(t)||t.canSteer)&&!line.text.startsWith('等待回复 · ')&&(line.commentary||/[?？]$/.test(line.text.trim()))&&
     <button className="link chat-quote" aria-label="引用工作记录并回复" onClick={()=>quote(line.text)}>回复</button>}
@@ -133,7 +136,7 @@ function App(){
  const [inputs,edit]=use({}),[team,group]=use(false),[grant,allow]=use(null),[spinning,spin]=use(false)
  const input=useRef(), main=useRef(), epoch=useRef(0), busyPoll=useRef(false), approval=useRef()
  const [managed,setManaged]=use('lead'),[globalMode,setGlobal]=use(false)
- const [agentDrafts,holdAgents]=use({}),[docDrafts,holdDocs]=use({}),[reviews,holdReviews]=use({})
+ const [agentDrafts,holdAgents]=use({}),[docDrafts,holdDocs]=use({})
  const data=demo?sample:live,roles=catalogFor(builtin,data?.customAgents)
  const ids=Object.keys(roles),currentPath=live?.path||'',global=!currentPath||globalMode
  const visible=ids.filter(id=>builtinIds.includes(id)||data?.agents?.[id])
@@ -160,7 +163,7 @@ function App(){
      return next
    })
  }
- const unsaved=Object.keys(planDrafts).length>0||Object.keys(reviews).length>0||Object.values(agentDrafts).some(group=>Object.keys(group).length)||Object.values(docDrafts).some(Boolean)
+ const unsaved=Object.keys(planDrafts).length>0||Object.values(agentDrafts).some(group=>Object.keys(group).length)||Object.values(docDrafts).some(Boolean)
  effect(()=>{
    if(!unsaved)return
    const protect=e=>{e.preventDefault();e.returnValue=''}
@@ -183,14 +186,6 @@ function App(){
  const focus=ids.includes(page)?(id||current?.id):null
  const detail=demo?sample.tasks[0]:item?.id===focus?item:null
  const reviewKey=JSON.stringify([currentPath,focus])
- function editReview(value){
-   holdReviews(prev=>{
-     const next={...prev}
-     if(value)next[reviewKey]=value
-     else delete next[reviewKey]
-     return next
-   })
- }
  const active=tasks.filter(t=>busy(t)&&(!t.parent||t.dispatched&&t.status==='running'))
  const reviewing=detail?.dispatch?.phase==='review'
  const coordinating=detail?.dispatch?.phase==='executing'
@@ -293,9 +288,21 @@ function App(){
  },[demo,focus,live?.path,!!detail,!!active.length])
  effect(()=>{
   if(!focus||!detail)return
-  if(detail.status==='done')setTab(['review','compare','source'].includes(landing)?3:detail.result?2:0)
+  if(/^tab[0-3]$/.test(landing))setTab(Number(landing.at(-1)))
+  else if(detail.status==='done')setTab(['review','compare','source','draft'].includes(landing)?3:detail.result?2:0)
   if(landing==='reply'&&detail.question)document.getElementById('reply-0')?.focus()
  },[focus,detail?.status,landing,detail?.question?.id])
+ effect(()=>{
+  if(!detail||demo)return
+  const timer=setTimeout(()=>rpc('desk.visit',{path:detail.path,id:detail.id,tab}).catch(e=>fail(e.message)),0)
+  return ()=>clearTimeout(timer)
+ },[detail?.id,tab,demo])
+ effect(()=>{
+  if(demo||page!=='home')return
+  const update=()=>poll()
+  window.addEventListener('studio-drafts',update)
+  return ()=>window.removeEventListener('studio-drafts',update)
+ },[demo,page,currentPath])
  effect(()=>{if(coordinating||reviewing)main.current?.scrollTo(0,0)},[focus,coordinating,reviewing])
  async function refresh(){
   spin(true);fail('')
@@ -486,7 +493,7 @@ function App(){
     <div className="between section-title"><h3>允许写入的任务</h3></div><TaskList items={tasks.filter(t=>t.writable)}/>
    </>:<>
     {reviewing?<PlanEditor Sheet={Sheet} key={detail.id} task={detail} data={data} draft={planDrafts[reviewKey]} edit={editPlan}
-      refresh={refreshChat} parallel={{active,saving:savingParallel,change:changeParallel}} Icon={Icon}/>:detail?<Details launch={landing} key={detail.id} data={data} quote={quote} reviewDraft={reviews[reviewKey]} editReview={editReview} changed={updateVerdict} retry={retryTask} Sheet={Sheet} t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:role==='audio'?<SoundLab key={currentPath} path={currentPath} go={go}/>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
+      refresh={refreshChat} parallel={{active,saving:savingParallel,change:changeParallel}} Icon={Icon}/>:detail?<Details launch={landing} key={detail.id} data={data} quote={quote} changed={updateVerdict} retry={retryTask} Sheet={Sheet} t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:role==='audio'?<SoundLab key={currentPath} path={currentPath} go={go}/>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
     <button className="suggest" onClick={()=>{text(roles[role][4]);input.current?.focus()}}>{roles[role][4]}<ArrowUpRight/></button>
     {role==='code'&&<button className="link" onClick={()=>simulate(true)}><MonitorPlay/>预览技能系统开发示例</button>}</div>}
     {!demo&&detail&&!detail.local&&<ChatHistory key={'history'+detail.id} task={detail} roleName={roles[role][0]} go={go}/>}

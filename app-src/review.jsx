@@ -4,6 +4,7 @@ import {rpc} from './bridge'
 import {download,fileBlob} from './sound'
 import {ReviewMedia} from './review-media'
 import {Editions} from './rework'
+import {DraftStatus,openDraft,useDraft} from './drafts'
 import {EditorVerification,EditorEvidence} from './editor-verification'
 
 export const verdictNames={pending:'待验收',accepted:'验收通过',insufficient:'证据不足',changes:'需修改',stale:'需复验'}
@@ -117,8 +118,23 @@ function Facts({record,task,Sheet}){
   </div>
 }
 import {ReviewMemory} from './memory'
-export function ReviewPanel({launch,task,output,visible,observe,Sheet,changed,retry,draft,edit,data,go}){
-  const [record,put]=useState(null),[busy,lock]=useState(false),[share,allowShare]=useState(false)
+export function ReviewPanel(props){
+  const [editor,put]=useState(null),[error,fail]=useState(''),[tick,retry]=useState(0)
+  useEffect(()=>{
+    let active=true
+    openDraft(props.task,'review').then(e=>{if(active)put(e)}).catch(e=>{if(active)fail(e.message)})
+    return ()=>{active=false}
+  },[props.task.id,tick])
+  if(!editor)return error?<p role="alert" className="warning">{error}
+    <button className="link" onClick={()=>{fail('');retry(n=>n+1)}}>重试</button></p>:<p>正在读取验收草稿…</p>
+  return <ReviewEditor {...props} editor={editor}/>
+}
+
+function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,editor,data,go}){
+  const progress=useDraft(editor),draft=progress.value
+  const edit=(value,options)=>editor.write(value,{basis:String(value.version),...options})
+  const [record,put]=useState(null),[working,lock]=useState(false),[share,allowShare]=useState(false)
+  const busy=working||progress.clearing
   const [error,fail]=useState(''),[notice,report]=useState('')
   const [mediaRevision,refreshMedia]=useState(0)
   const [shortcut,consume]=useState(launch)
@@ -155,19 +171,21 @@ export function ReviewPanel({launch,task,output,visible,observe,Sheet,changed,re
         download(new Blob([markdown],{type:'text/markdown;charset=utf-8'}),'验收报告-'+task.id.slice(0,8)+'.md')
         return
       }
-      const updated=await call(action,typeof payload==='function'?await payload():payload)
+      const revision=draft?await editor.flush():undefined
+      const input=typeof payload==='function'?await payload():payload
+      const updated=await call(action,action==='review'?{...input,draftRevision:revision}:input)
       put(updated)
       if(action==='review'){
-        edit(null)
+        await editor.reload()
         report('已记录 · '+verdictNames[updated.verdict])
       }else if(draft){
-        const next=action==='select'?draft.items.map(item=>item?.status==='pass'?{...item,status:''}:item):draft.items
-        edit({...draft,items:next,version:updated.version})
+        const next=action==='select'||conflict?draft.items.map(item=>item?.status==='pass'?{...item,status:''}:item):draft.items
+        edit({...draft,items:next,version:updated.version},{recheck:true})
       }
       if(action==='select')report((updated.selection?'已保存最终版本。':'已清除选定。')+(draft?'请复查当前验收草稿。':'仍需人工验收。'))
       if(action==='get'){
         refreshMedia(n=>n+1)
-        if(draft)report('已核对最新记录，保留本页草稿，请复查后提交。')
+        if(draft)report('已核对最新记录，保留已填内容，请复查后提交。')
       }
       if(updated.verdict!=='stale')changed(updated.verdict)
     }catch(e){fail(e.message)}finally{lock(false)}
@@ -235,10 +253,9 @@ export function ReviewPanel({launch,task,output,visible,observe,Sheet,changed,re
     </div>)}
     {failedTests&&<p className="warning">存在未全部通过的测试，暂不能验收通过。</p>}
     <h3 className="wf-subtitle">逐项核对 <small>每项都要说明证据或缺失原因</small></h3>
-    {draft&&<div className="between">
-      <small>{conflict?'验收记录已变更，请点击重新核对后复查草稿。':'验收草稿仅保留在当前页面，尚未提交。'}</small>
-      <button className="link" disabled={busy} onClick={()=>{edit(null);fail('');report('')}}>撤销验收草稿</button>
-    </div>}
+    {conflict&&<p className="warning">验收记录已变更，请点击重新核对后复查草稿。</p>}
+    <DraftStatus editor={editor} state={progress} disabled={busy}
+      discard={async()=>{await editor.discard();fail('');report('')}}/>
     {task.dispatch?.phase==='complete'&&<div className="dp-suggestions">
       <small>主控建议只填入空白项，不会覆盖已填写的结论或证据。</small>
       <button className="link" disabled={busy||conflict} onClick={useSuggestions}>带入主控建议</button>

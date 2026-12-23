@@ -1,10 +1,11 @@
-import React,{useEffect,useState} from 'react'
+import React,{useEffect,useRef,useState} from 'react'
 import {ArrowUpRight,GitCompareArrows,History,RotateCcw,Send} from 'lucide-react'
 import {rpc} from './bridge'
 import {ReviewMedia} from './review-media'
 import {DeliverySummary,FinalVersions} from './delivery'
 import {stopSounds} from './sound'
-import {accessChoices,nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {DraftStatus,openDraft,useDraft} from './drafts'
+import {accessChoices,nameOf,reworkInputs} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 
 const labels={read:'只读项目',write:'项目写入',full:'完全权限',isolated:'独立目录'}
 const kind={keep:'保留',revise:'修改',retest:'复验'}
@@ -109,56 +110,98 @@ function QuickChange({source,task,data,rows,patch,mode,change,blocked,history}){
   </>
 }
 
-function ReworkForm({task,data,history,go,draft,source,linked}){
-  const [mode,change]=useState(source?'edit':'advanced')
-  const [approved]=useState(()=>grant(data))
-  const [useMemory,remember]=useState(!!data.memorySettings?.recall)
-  const [rows,edit]=useState(()=>task.dispatch.tasks.map((row,i)=>{
+function initialRework({task,data,history,draft,source,linked}){
+  const rows=task.dispatch.tasks.map((row,i)=>{
+    const role=row.role,agent=data.agents[role],retry=row.status!=='done'
     const item=draft?.items?.[i],suggest=item?.status&&item.status!=='pass'
-    const action=row.status==='done'&&(!suggest||!data.agents[row.role])?'keep':row.role==='test'?'retest':'revise'
-    const access=data.agents[row.role]?.access
-    const chosen=history.selection?.picks.find(p=>p.role===row.role)
-    const sourceId=chosen?.taskId||row.id
+    const chosen=history.selection?.picks.find(p=>p.role===role)
+    const r={role,action:'keep',sourceId:chosen?.taskId||row.id,feedback:'',
+      access:agent?.access==='isolated'?'isolated':!retry&&agent?.access==='full'?'full':'read',
+      ...(role==='audio'&&{renderAudio:true,clipIndex:String(chosen?.clipIndex??''),refineOnly:false})}
     if(linked){
-      const next=linked.find(s=>s.role===row.role)
-      return {role:row.role,action:next?.action||'keep',sourceId,feedback:next?.feedback||'',
-        access:access==='write'?'read':access,...(row.role==='audio'&&{renderAudio:true,clipIndex:String(chosen?.clipIndex??'')})}
+      const next=linked.find(s=>s.role===role)
+      if(next)Object.assign(r,{action:next.action,feedback:next.feedback})
+    }else if(source){
+      if(source.role===role)Object.assign(r,{action:'revise',sourceId:source.id,
+        ...(role==='audio'&&{clipIndex:String(source.clipIndex),refineOnly:true})})
+    }else if(retry||suggest&&agent){
+      r.action=role==='test'?'retest':'revise'
+      r.feedback=retry?(row.feedback||'继续完成未交付项，保留已有成果，并核对验收标准。'+row.criterion).slice(0,1600):item.evidence||''
+      if(retry&&role==='audio')r.renderAudio=!!row.renderAudio
     }
-    if(source){
-      const selected=row.role===source.role
-      return {role:row.role,action:selected?'revise':'keep',sourceId:selected?source.id:sourceId,
-        access:access==='write'?'read':access,feedback:'',
-        ...(row.role==='audio'&&{renderAudio:true,clipIndex:selected?String(source.clipIndex):'',refineOnly:selected})}
-    }
-    return {role:row.role,action,sourceId,access:access==='write'?'read':access,feedback:suggest?item.evidence||'':'',
-      ...(row.role==='audio'&&{renderAudio:true,clipIndex:String(chosen?.clipIndex??'')})}
-  }))
+    return r
+  })
+  return {mode:source?'edit':linked?'linked':'advanced',rows,useMemory:!!data.memorySettings?.recall,
+    ...(source&&{quick:{role:source.role,edition:source.edition}})}
+}
+
+function ReworkForm(props){
+  const {task,data,history,go,editor,close,source,advanced,reload}=props
+  const [approved]=useState(()=>grant(data))
+  const [initial]=useState(()=>initialRework(props))
+  const progress=useDraft(editor)
+  const saved=progress.value
+  const form=saved||initial
+  const {rows,useMemory}=form
+  const linked=form.mode==='linked'
+  const mode=linked||advanced?'advanced':form.mode
+  const recovery=task.status!=='done'
   const [busy,lock]=useState(false),[error,fail]=useState('')
   const stale=JSON.stringify(approved)!==JSON.stringify(grant(data))
   const selected=rows.filter(r=>r.action!=='keep')
   const recombine=rows.some((r,i)=>r.sourceId!==task.dispatch.tasks[i].id)
-  const earlier=history.items.filter(r=>r.status==='done')
-  if(history.latestId!==task.id)return <div className="rw-line"><p>已有更新的版本，旧版仍可查看和对比。</p>
+  const earlier=history.items.filter(r=>r.status==='done'||r.id===task.id)
+  const current=history.latestId===task.id
+  useEffect(()=>{
+    // A generated list already contains meaningful work. Merely inspecting
+    // the blank manual editor must never create a new inbox item.
+    if(current&&!editor.read().value&&(props.linked||recovery))editor.write(initial)
+  },[editor])
+  if(!current)return <div className="rw-line"><p>已有更新的版本，旧版仍可查看和对比。</p>
     <button className="primary" onClick={()=>go('lead',history.latestId)}>前往最新版</button></div>
   const blocked=rows.some((r,i)=>r.action==='keep'?r.sourceId===task.dispatch.tasks[i].id&&task.dispatch.tasks[i].status!=='done':!data.agents[r.role])
-  const disabled=busy||stale||blocked||(!selected.length&&!recombine)||selected.some(r=>!r.feedback.trim())
-  function patch(role,next){edit(old=>old.map(r=>r.role===role?{...r,...next}:r))}
+  const disabled=busy||stale||progress.stale||progress.clearing||!!progress.error||blocked||
+    (!selected.length&&!recombine&&!recovery)||selected.some(r=>!r.feedback.trim())
+  function update(patch,options){
+    const next={...form,...(advanced&&form.quick&&{mode:'advanced'}),...patch}
+    if(!['edit','preview'].includes(next.mode))delete next.quick
+    editor.write(next,options)
+    fail('')
+  }
+  function patch(role,next){
+    update({rows:rows.map(r=>{
+      if(r.role!==role)return r
+      const changed={...r,...next}
+      if(role!=='audio'){delete changed.clipIndex;delete changed.refineOnly}
+      return changed
+    })})
+  }
+  async function recheck(){
+    // Reopening never replays an old grant. When settings change, default to
+    // the least privileged current option and require a fresh approval.
+    const safe=rows.map(r=>({...r,access:data.agents[r.role]?.access==='isolated'?'isolated':'read'}))
+    update({rows:safe},{recheck:true})
+    await editor.flush()
+  }
   async function submit(){
     if(disabled||mode==='edit')return
     lock(true);fail('')
     try{
-      const tasks=rows.map(({role,sourceId,action,feedback,access,renderAudio,clipIndex,refineOnly})=>({
-        role,sourceId,action,...(action!=='keep'&&{feedback,access,...(role==='audio'&&{renderAudio,
-          ...(clipIndex!==''&&{clipIndex:Number(clipIndex)}),
-          ...(refineOnly&&{refineOnly:true})})})
-      }))
-      const {id}=await rpc('dispatch.rework',{...approved,path:task.path,id:task.id,version:task.dispatch.version,approved:true,tasks,useMemory,deliveryVersion:history.deliveryVersion})
+      if(advanced&&form.quick)update({mode:'advanced'})
+      const draftRevision=saved?await editor.flush():undefined
+      const {id}=await rpc('dispatch.rework',{...approved,path:task.path,id:task.id,version:task.dispatch.version,
+        approved:true,tasks:reworkInputs(rows),useMemory,deliveryVersion:history.deliveryVersion,draftRevision})
       go('lead',id)
     }catch(e){fail(e.message);lock(false)}
   }
   return <div className="rw-form">
-    {mode!=='advanced'?<QuickChange {...{source,task,data,rows,patch,mode,change,blocked,history}}/>:<>
-    {linked?<div className="dl-advice">{linked.length?'已带入关联返工建议。复验会等待修改完成。':'已带入选定的历史交付，默认只运行主控汇总。'}请确认处理方式、权限和要求。</div>:
+    <DraftStatus editor={editor} state={progress} disabled={busy} recheck={recheck} reload={reload}
+      discard={async()=>{await editor.discard();close()}}/>
+    {props.existing&&<small>已恢复之前的返工草稿。要改用新来源，请先核对并放弃此草稿，再重新选择。</small>}
+    <fieldset disabled={busy||progress.stale||progress.clearing}>
+    {mode!=='advanced'?<QuickChange {...{source,task,data,rows,patch,mode,blocked,history}} change={mode=>update({mode})}/>:<>
+    {recovery?<div className="dl-advice">保留已完成的交付。核对未交付成员、权限和已写入的文件，审核后生成新版本。</div>:
+      linked?<div className="dl-advice">{selected.length?'已带入关联返工建议。复验会等待修改完成。':'已带入选定的历史交付，默认只运行主控汇总。'}请确认处理方式、权限和要求。</div>:
       <p>只执行选中的成员。保留项沿用历史交付，复验项等待本轮修改完成。新版本由主控汇总后交给你验收。</p>}
     {rows.map((r,i)=>{
       const row=task.dispatch.tasks[i],role=r.role,title=nameOf(role)
@@ -206,14 +249,15 @@ function ReworkForm({task,data,history,go,draft,source,linked}){
       </div>
     })}
     </>}
-    {task.path&&<label className="dp-share"><input type="checkbox" checked={useMemory} disabled={busy||mode==='preview'} onChange={e=>remember(e.target.checked)}/>返工和汇总按角色带入相关记忆</label>}
+    {task.path&&<label className="dp-share"><input type="checkbox" checked={useMemory} disabled={busy||mode==='preview'} onChange={e=>update({useMemory:e.target.checked})}/>返工和汇总按角色带入相关记忆</label>}
+    </fieldset>
     {selected.some(r=>r.access==='full')&&<p className="warning">完全权限的角色可联网并读写工作目录外的文件。{data.parallelFullAccess?'并行已开启，请避免修改相同文件。':''}</p>}
     {(error||stale)&&<p role="alert" className="warning">{stale?'项目资料、权限或并行设置已变更，请关闭后重新核对。':error}</p>}
     <div className={'rw-line'+(linked?' dl-footer':'')}>
       <small>保留 {rows.length-selected.length} 项 · 重跑 {selected.length} 项 · 主控汇总 1 次</small>
-      {mode==='preview'&&<button className="link" disabled={busy} onClick={()=>change('edit')}>返回修改</button>}
-      {mode==='edit'?<button className="primary" disabled={disabled} onClick={()=>change('preview')}>预览返工清单</button>:
-        <button className="primary" disabled={disabled} onClick={submit}><Send/>{busy?'正在派发…':!selected.length&&recombine?'汇总所选版本':'一键返工'}</button>}
+      {mode==='preview'&&<button className="link" disabled={busy||progress.stale} onClick={()=>update({mode:'edit'})}>返回修改</button>}
+      {mode==='edit'?<button className="primary" disabled={disabled} onClick={()=>update({mode:'preview'})}>预览返工清单</button>:
+        <button className="primary" disabled={disabled} onClick={submit}><Send/>{busy?'正在派发…':recovery?selected.length?'确认恢复执行':'仅重新汇总':!selected.length&&recombine?'汇总所选版本':'一键返工'}</button>}
     </div>
   </div>
 }
@@ -247,35 +291,82 @@ function EditionMedia({task,record,revise,start}){
   </>
 }
 
+async function restoredSource(form,path){
+  if(!form?.quick)return null
+  const {role,edition}=form.quick
+  const row=form.rows.find(r=>r.role===role)
+  const input={role,edition,id:row.sourceId}
+  if(role==='audio'){
+    const child=await rpc('detail',{id:row.sourceId,path})
+    input.clipIndex=Number(row.clipIndex)
+    input.clip=child.audio?.[input.clipIndex]
+    if(!input.clip)throw Error('找不到草稿选定的 WAV，请重新核对。')
+  }
+  return input
+}
+
 export function Editions({shortcut,consume,task,data,go,Sheet,draft,mediaRevision,review}){
-  const [open,show]=useState(shortcut==='compare'?'版本对比':shortcut==='source'?'修改交付':''),[history,put]=useState(null),[error,fail]=useState('')
+  const [open,show]=useState(shortcut==='compare'?'版本对比':shortcut==='source'?'修改交付':shortcut==='draft'?'审核返工':'')
+  const [loaded,put]=useState(null),[error,fail]=useState(''),[tick,refresh]=useState(0)
   const [requested,select]=useState(shortcut==='source'?'original':null)
-  const [source,setSource]=useState(null),[base,setBase]=useState(task)
-  useEffect(()=>{consume('')},[consume])
+  const [pending,mark]=useState(false)
+  const editor=useRef(null)
+  const recovery=task.status!=='done'
+  useEffect(()=>{consume?.('')},[consume])
+  useEffect(()=>{
+    if(open)return
+    let active=true
+    openDraft(task,'rework').then(e=>{if(active)mark(!!e.read().value)}).catch(e=>{if(active)fail(e.message)})
+    return ()=>{active=false}
+  },[open,task.id])
   useEffect(()=>{
     if(!open)return
     let active=true
     stopSounds()
     async function load(){
       const path=task.path
-      const result=await rpc('dispatch.versions',{id:task.id,path})
+      const history=await rpc('dispatch.versions',{id:task.id,path})
       if(!active)return
-      if(['关联返工建议','组合汇总清单'].includes(open)&&result.latestId===task.id&&
-        (result.deliveryVersion!==review.record.version||!review.record.delivery?.confirmed))
+      const linked=['关联返工建议','组合汇总清单'].includes(open)
+      if(linked&&history.latestId===task.id&&
+        (history.deliveryVersion!==review.record.version||!review.record.delivery?.confirmed))
         throw Error('最终版本或验收记录已变更，请关闭后重新核对。')
-      // An old take can be the input for a new edit. Other roles must
-      // always be retained from the latest batch, never the old take's batch.
-      const latest=result.items.find(item=>item.id===result.latestId)
-      const chosen=requested==='original'?await originalTake(task,result):requested
-      const root=chosen&&latest?.status==='done'&&latest.id!==task.id
+      if(['最终版本与关联检查','版本对比'].includes(open)){
+        put({history})
+        return
+      }
+      // Editing an old take retains the other roles from the latest batch.
+      const latest=history.items.find(item=>item.id===history.latestId)
+      const root=requested&&latest?.status==='done'&&latest.id!==task.id
         ?await rpc('detail',{id:latest.id,path}):task
-      if(active){setBase(root);setSource(chosen);put(result)}
+      const store=await openDraft(root,'rework')
+      const value=store.read().value
+      if(open==='审核返工'&&!value)throw Error('这份草稿已经处理或移除，请返回工作台刷新。')
+      const source=value?await restoredSource(value,path):requested==='original'?await originalTake(task,history):requested
+      if(active){
+        editor.current=store
+        put({history,task:root,source,editor:store,existing:!!value&&(!!requested||linked&&value.mode!=='linked'),advanced:open==='定向返工',
+          linked:linked?review.record.delivery.suggestions:null})
+      }
     }
     load().catch(e=>{if(active)fail(e.message)})
     return ()=>{active=false}
-  },[open,task.id,task.path,requested])
-  function close(){show('');put(null);fail('');select(null)}
-  function linked(){put(null);fail('');select(null);show(review.record.delivery.suggestions.length?'关联返工建议':'组合汇总清单')}
+  },[open,task.id,task.path,requested,tick])
+  function reset(){editor.current=null;put(null);fail('');select(null)}
+  async function close(){
+    const store=editor.current
+    if(store){
+      if(store.read().error||store.read().clearing)return
+      try{await store.flush()}catch{return}
+      if(editor.current!==store)return
+    }
+    reset();show('')
+  }
+  async function reload(){
+    await editor.current.reload()
+    put(null);refresh(n=>n+1)
+  }
+  function linked(){reset();show(review.record.delivery.suggestions.length?'关联返工建议':'组合汇总清单')}
   function revise(from,role,clipIndex){
     const row=from.dispatch.tasks.find(r=>r.role===role)
     const clip=from.audio?.[clipIndex]
@@ -283,25 +374,30 @@ export function Editions({shortcut,consume,task,data,go,Sheet,draft,mediaRevisio
     start({role,id:row.id,edition:from.dispatch.edition||1,clip,clipIndex})
   }
   function start(input){
-    put(null);fail('');select(input)
-    show('修改交付')
+    reset();select(input);show('修改交付')
   }
   return <>
-    <div className="rw-bar">
-      <strong><History/> 第 {task.dispatch.edition||1} 版{task.dispatch.recheckOf?' · 重新汇总':''}</strong>
-      <button className="link" onClick={()=>show('版本对比')}><GitCompareArrows/>版本对比</button>
-      <button className="outline" onClick={()=>show('定向返工')}><RotateCcw/>定向返工</button>
-    </div>
-    <DeliverySummary record={review.record} open={()=>show('最终版本与关联检查')} linked={linked}/>
-    <EditionMedia task={task} key={mediaRevision+'-'+(review.record.selection?.hash||'')+'-'+review.record.delivery?.confirmed}
-      record={review.record} revise={revise} start={start}/>
+    {recovery?<div className="rw-bar rw-recover">
+      <small>本轮已中断 · 已交付 {task.dispatch.tasks.filter(r=>r.status==='done').length} / {task.dispatch.tasks.length} 项。恢复前需审核清单。</small>
+      <button className="outline" onClick={()=>show(pending?'审核返工':'恢复任务')}><RotateCcw/>{pending?'继续审核返工':'恢复任务'}</button>
+    </div>:<>
+      <div className="rw-bar">
+        <strong><History/> 第 {task.dispatch.edition||1} 版{task.dispatch.recheckOf?' · 重新汇总':''}</strong>
+        <button className="link" onClick={()=>show('版本对比')}><GitCompareArrows/>版本对比</button>
+        {pending&&<button className="link" onClick={()=>show('审核返工')}>继续审核返工</button>}
+        <button className="outline" onClick={()=>show('定向返工')}><RotateCcw/>定向返工</button>
+      </div>
+      <DeliverySummary record={review.record} open={()=>show('最终版本与关联检查')} linked={linked}/>
+      <EditionMedia task={task} key={mediaRevision+'-'+(review.record.selection?.hash||'')+'-'+review.record.delivery?.confirmed}
+        record={review.record} revise={revise} start={start}/>
+    </>}
+    {!open&&error&&<p className="warning" role="alert">{error}</p>}
     {open&&<Sheet title={open} onClose={close}>
-      {error?<p role="alert" className="warning">{error}</p>:!history?<p>正在核对版本…</p>:
-       open==='最终版本与关联检查'?<FinalVersions key={review.record.version} {...review} task={task} history={history} go={go} linked={linked}/>:
-       open==='版本对比'?<Comparison path={task.path} items={history.items} current={task.id} go={go} revise={revise}
+      {error?<p role="alert" className="warning">{error}</p>:!loaded?<p>正在核对版本…</p>:
+       open==='最终版本与关联检查'?<FinalVersions key={review.record.version} {...review} task={task} history={loaded.history} go={go} linked={linked}/>:
+       open==='版本对比'?<Comparison path={task.path} items={loaded.history.items} current={task.id} go={go} revise={revise}
           sourceTask={task.audio?.find(c=>c.refinement?.sourceTaskId&&c.refinement.sourceTaskId!==task.audioSource)?.refinement.sourceTaskId}/>:
-       <ReworkForm task={base} data={data} history={history} go={go} draft={draft} source={source}
-         linked={['关联返工建议','组合汇总清单'].includes(open)?review.record.delivery.suggestions:null}/>}
+       <ReworkForm {...loaded} {...{data,go,draft,close,reload}}/>}
     </Sheet>}
   </>
 }

@@ -4,9 +4,12 @@ import {conversationHistory} from './conversation.mjs'
 const validText=s=>typeof s==='string'&&s.trim()&&s.length<=1600&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(s)
 const seriesOf=t=>t.dispatch.seriesId||t.dispatch.originId||t.id
 const only=(obj,allowed)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).every(key=>allowed.includes(key))
-function complete(root){
-  if(root.role!=='lead'||root.status!=='done'||root.dispatch?.phase!=='complete'||!root.dispatch.approvedAt||!root.dispatch.tasks.length)
-    throw Error('请选择已完成的主控派发')
+function checkBatch(root){
+  const plan=root.dispatch
+  const finished=root.status==='done'&&plan?.phase==='complete'
+  const interrupted=['failed','stopped'].includes(root.status)&&plan?.phase===root.status
+  if(root.role!=='lead'||(!finished&&!interrupted)||!plan?.approvedAt||!plan.tasks?.length)
+    throw Error('请选择已完成或已中断的主控派发')
 }
 
 // Ownership is always resolved from approved server records. A retained
@@ -36,7 +39,7 @@ export function createVersions(db,detail){
     ORDER BY created,rowid`)
   function versions(id){
     const root=detail(id)
-    complete(root)
+    checkBatch(root)
     const seriesId=seriesOf(root)
     const items=list.all(root.path,seriesId).map(r=>({
       id:r.id,created:r.created,edition:r.edition||1,clipCount:r.clipCount||0,status:r.status,verdict:r.verdict||'pending',
@@ -44,11 +47,20 @@ export function createVersions(db,detail){
       tasks:JSON.parse(r.tasks).map(({id,role,status,action,feedback,clipIndex})=>({id,role,status,action,feedback,clipIndex}))
     }))
     let latest
-    for(const item of items)if(['done','running','queued'].includes(item.status)&&(!latest||item.edition>=latest.edition))latest=item
+    for(const item of items)if(!latest||item.edition>=latest.edition)latest=item
     return {seriesId,latestId:latest?.id,items}
   }
+  // Drafts and approvals must resolve sources against the same series and role.
+  function resolveSource(prior,items,row,sourceId=row.id){
+    const {role}=row
+    const from=sourceId===row.id?prior:items.find(t=>t.status==='done'&&t.tasks.some(r=>r.role===role&&r.id===sourceId&&r.status==='done'))
+    if(!from)throw Error('所选版本不属于本次派发或角色')
+    const root=from===prior?prior:detail(from.id)
+    const source=root.dispatch.tasks.find(r=>r.role===role&&r.id===sourceId)
+    return {source,child:memberOf(root,source,detail)}
+  }
   function prepare(p,profiles){
-    if(!only(p,['id','path','version','approved','tasks','revisions','parallel','branch','contextToken','useMemory','deliveryVersion'])||p.approved!==true)
+    if(!only(p,['id','path','version','approved','tasks','revisions','parallel','branch','contextToken','useMemory','deliveryVersion','draftRevision'])||p.approved!==true)
       throw Error('请明确审核本次返工安排')
     const prior=detail(p.id),{seriesId,latestId,items}=versions(p.id)
     if(latestId!==p.id)throw Error('已有更新的交付，请在最新版本返工')
@@ -62,12 +74,7 @@ export function createVersions(db,detail){
       const input=p.tasks.find(r=>r?.role===row.role)
       if(!input||!['keep','revise','retest'].includes(input.action))throw Error('返工角色或操作无效')
       const {role,task,criterion,dependsOn}=row
-      const sourceId=input.sourceId===undefined?row.id:input.sourceId
-      const from=sourceId===row.id?prior:items.find(t=>t.status==='done'&&t.tasks.some(r=>r.role===role&&r.id===sourceId&&r.status==='done'))
-      if(!from)throw Error('所选版本不属于本次派发或角色')
-      const root=from===prior?prior:detail(from.id)
-      const source=root.dispatch.tasks.find(r=>r.role===role&&r.id===sourceId)
-      const child=memberOf(root,source,detail)
+      const {source,child}=resolveSource(prior,items,row,input.sourceId)
       if(input.action==='keep'){
         if(!only(input,['role','action','sourceId'])||child.status!=='done')throw Error('只能保留已完成的原始交付，未交付项请返工')
         retained.set(role,child)
@@ -91,7 +98,7 @@ export function createVersions(db,detail){
       return {role,task,criterion,dependsOn:deps,action:input.action,access:input.access,feedback,
         ...(clip!==undefined&&{clipIndex:clip}),...(refine&&{refineOnly:true}),...(role==='audio'&&{renderAudio:input.renderAudio})}
     })
-    if(!workers.size&&!rows.some((r,i)=>r.id!==original[i].id))throw Error('请选择历史交付，或至少选择一个角色返工或复验')
+    if(prior.status==='done'&&!workers.size&&!rows.some((r,i)=>r.id!==original[i].id))throw Error('请选择历史交付，或至少选择一个角色返工或复验')
     // Retained rows are finished inputs and need no new capability grants.
     const graph=rows.map(r=>r.action==='keep'?{role:r.role,task:r.task,criterion:r.criterion,dependsOn:[]}:
       {role:r.role,task:r.task,criterion:r.criterion,dependsOn:r.dependsOn})
@@ -103,5 +110,5 @@ export function createVersions(db,detail){
     if(fresh.length)checkedTasks(fresh,profiles)
     return {prior,rows,workers,retained,seriesId,edition:(prior.dispatch.edition||1)+1,goal:detail(seriesId).prompt}
   }
-  return {versions,prepare}
+  return {versions,prepare,resolveSource}
 }

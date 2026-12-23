@@ -279,6 +279,7 @@ export function createAcceptance(db,documents,services){
         delivery.select(t,record,p)
       }else if(action==='acceptance.review'){
         const result=evaluate(view(),p)
+        services?.consumeReview?.(t,p)
         Object.assign(record,result)
         record.history.push({...result,at:Date.now(),attachments:record.files.map(f=>f.sha256),
           ...(record.selection&&{selection:record.selection})})
@@ -318,5 +319,10 @@ export function createAcceptance(db,documents,services){
       throw error
     }
   }
-  return {capture,dispatch,delivery}
+  function checklist(t){
+    const row=lookup.get(t.id)
+    const {version,criteria}=row?JSON.parse(row.body):initial(t,{legacy:true})
+    return {version,length:criteria.length}
+  }
+  return {capture,dispatch,delivery,checklist}
 }

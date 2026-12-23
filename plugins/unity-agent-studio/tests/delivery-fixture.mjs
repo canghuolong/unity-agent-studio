@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
+import {join} from 'node:path'
 import {workspace} from './workspace.mjs'
 
 const tasks=['art','audio','code','test'].map((role,i)=>({role,task:'制作 '+role,criterion:'核对 '+role,
@@ -55,3 +57,23 @@ export async function fixture(t,options={}){
 
 
 export {art,code,row,tasks}
+
+export function interrupt(w,role){
+  const db=new DatabaseSync(join(w.profile,'studio.sqlite'))
+  const root=structuredClone(w.next)
+  const put=t=>db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(t),t.id)
+  // Simulate the previous host stopping mid-batch, before the startup sweep.
+  root.status='running'
+  root.dispatch.phase=role?'executing':'summarizing'
+  if(role){
+    const member=row(root,role)
+    const child=JSON.parse(db.prepare('SELECT body FROM tasks WHERE id=?').get(member.id).body)
+    child.status=member.status='running'
+    child.result=''
+    put(child)
+  }
+  put(root)
+  db.prepare('DELETE FROM acceptance WHERE task=?').run(root.id)
+  db.close()
+  w.restart()
+}
