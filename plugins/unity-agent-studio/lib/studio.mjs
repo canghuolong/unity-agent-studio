@@ -23,6 +23,7 @@ import {createLibrary} from './library.mjs'
 import {createWorkflows} from './workflows.mjs'
 import {customAgents} from './custom-agents.mjs'
 import { createProfiles } from './profiles.mjs'
+import { accelerated, speedLabel } from './speeds.mjs'
 import { getCatalog, getProjectSkills } from './catalog.mjs'
 import { emptyCatalog, policies, publicCatalog, needsCatalog, snapshot } from './capabilities.mjs'
 import { inspectProject, probeUnity, discoverUnity, readPipeline, findGameObjects } from './project.mjs'
@@ -138,22 +139,32 @@ export function createStudio(dataDir, services={}) {
     }).catch(()=>{cache=null;return {...emptyCatalog(),warnings:['暂时无法读取本机能力列表，请检查 Codex 登录并重试。']}}).finally(()=>{loading=null})
     return loading
   }
-  const discoverProject=services.projectSkills||(services.catalog?null:(root=>getProjectSkills(root,scratch)))
-  async function catalog(scope,force=false,includeProject=true){
+  const discoverProject=services.projectSkills||(services.catalog?null:((root,options)=>getProjectSkills(root,scratch,options)))
+  async function catalog(scope,force=false,{skills=true,defaultModel=false}={}){
     const local=localCatalog(force)
-    if(!includeProject||!path||scope===templates||!discoverProject)return local
+    if(!(skills||defaultModel)||!path||scope===templates||!discoverProject)return local
     // Only the global inventory is cached. Each project read is bound to the
     // captured root and dispatch checks the profile scope again after awaiting.
     const root=path
-    const extras=Promise.resolve().then(()=>discoverProject(root)).catch(()=>({
-      skills:[],warnings:['读取项目技能失败，请刷新后重试。']
+    const extras=Promise.resolve().then(()=>discoverProject(root,{skills,defaultModel})).catch(()=>({
+      skills:[],projectDefaultModel:null,warnings:['读取项目配置失败，请刷新后重试。']
     }))
     const [base,extra]=await Promise.all([local,extras])
-    return {...base,skills:[...extra.skills,...base.skills],warnings:[...base.warnings,...extra.warnings]}
+    const result={...base,skills:[...extra.skills,...base.skills],warnings:[...base.warnings,...extra.warnings]}
+    if(defaultModel&&extra.projectDefaultModel!==undefined)
+      result.projectDefaultModel=base.models.find(m=>m.id===extra.projectDefaultModel)?.id??null
+    return result
+  }
+  function roleCatalog(scope,configs){
+    if(!configs.some(needsCatalog))return emptyCatalog()
+    return catalog(scope,false,{
+      skills:configs.some(hasProjectSkill),
+      defaultModel:configs.some(c=>c?.access!=='isolated'&&!c?.model&&accelerated(c?.serviceTier))
+    })
   }
   function summaries(scope){
     return Object.fromEntries(Object.entries(scope.all()).map(([k,c])=>[k,{
-      revision:c.revision,pipeline:c.pipeline,model:c.model,effort:c.effort,access:c.access,skills:c.skills.length,mcp:c.mcp
+      revision:c.revision,pipeline:c.pipeline,model:c.model,effort:c.effort,serviceTier:c.serviceTier,access:c.access,skills:c.skills.length,mcp:c.mcp
     }]))
   }
   let project=null, unity={online:false,matched:false,detail:'正在通过 Unity CLI 检测编辑器'}, codex={available:false,detail:'正在检测 Codex'}, issue='', switching=false
@@ -324,7 +335,8 @@ export function createStudio(dataDir, services={}) {
     running.set(t.id,entry)
     const conversation=connectConversation(entry,{save,log,targets:text=>reportTargets(entry,promptTargets(text,t.path||scratch).values())})
     t.status='running';log(t,'正在准备 Codex 会话')
-    log(t,'角色配置 v'+profile.revision+' · '+(profile.model||'默认模型')+(profile.effort?' / '+profile.effort:''))
+    log(t,'角色配置 v'+profile.revision+' · '+(profile.model||'默认模型')+(profile.effort?' / '+profile.effort:'')+
+      ' · 速度 '+speedLabel(profile.serviceTier,profile))
     if(t.profile.skills.length)log(t,'已选择 Skills · '+t.profile.skills.join('、'))
     if(t.profile.mcp.length)log(t,'已选择只读 MCP · '+t.profile.mcp.join('、'))
     save(t)
@@ -453,7 +465,8 @@ export function createStudio(dataDir, services={}) {
       if(t.fullAccess)markFull.run(t.path)
       const outputSchema=settings.mode==='plan'?schemaFor(planSchema,planningRoles):
         settings.mode==='summary'?schemaFor(reviewSchema,t.dispatch.tasks.map(r=>r.role)):undefined
-      const r=await run({...conversation,outputSchema,prompt,image,instructions,pipeline,...audio?.tools,proposeKnowledge,model:profile.model,effort:profile.effort,skills:profile.skills,mcp:profile.mcp,
+      const r=await run({...conversation,outputSchema,prompt,image,instructions,pipeline,...audio?.tools,proposeKnowledge,
+        model:profile.model,effort:profile.effort,serviceTier:profile.serviceTier,skills:profile.skills,mcp:profile.mcp,
         readDelivery:handoff?.readDelivery,deliveryImages:handoff?.deliveryImages,
         cwd:attached?t.path:scratch,writable:t.writable,fullAccess:t.fullAccess===true,signal,onEvent:e=>{
         if(signal.aborted||!active(t))return
@@ -585,8 +598,7 @@ export function createStudio(dataDir, services={}) {
         throw Error(nameOf(role)+' Agent 配置或权限已更新，请重新审核')
     }
     for(const k of selected)validate(k,initial)
-    const inventory=selected.some(k=>needsCatalog(initial[k]))
-      ?await catalog(origin,false,selected.some(k=>hasProjectSkill(initial[k]))):emptyCatalog()
+    const inventory=await roleCatalog(origin,selected.map(k=>initial[k]))
     const fresh=p.path?await inspect(p.path):null
     // No await after the second version check. Project switches, changes from
     // another window and two approvals racing through inspect cannot replay.
@@ -678,7 +690,7 @@ export function createStudio(dataDir, services={}) {
     const inputs=reviewInputs(p.reports)
     const scope=profiles
     const profile=scope.all().lead
-    const inventory=needsCatalog(profile)?await catalog(scope,false,hasProjectSkill(profile)):emptyCatalog()
+    const inventory=await roleCatalog(scope,[profile])
     checkPath(p)
     if(!codex.available||issue)throw Error(issue||codex.detail||'Codex 不可用')
     if(scope!==profiles||profile.revision!==p.revision||profiles.all().lead.revision!==profile.revision)
@@ -848,13 +860,13 @@ export function createStudio(dataDir, services={}) {
       }
       case 'agents':{
         const scope=target(p)
-        const current=await catalog(scope,p.refresh===true)
+        const current=await catalog(scope,p.refresh===true,{defaultModel:true})
         if(target(p)!==scope)throw Error('项目已变更，请刷新后重试')
         return {profiles:scope.all(),defaults:scope.defaults(),templates:templates.all(),catalog:publicCatalog(current)}
       }
       case 'agent.save':{
         const scope=target(p)
-        const current=needsCatalog(p.config)?await catalog(scope,false,hasProjectSkill(p.config)):emptyCatalog()
+        const current=await roleCatalog(scope,[p.config])
         if(target(p)!==scope)throw Error('项目已变更，请刷新后重试')
         const profile=scope.save(p.role,p.config,p.revision,current)
         return {profile,agents:summaries(scope)}
@@ -931,8 +943,7 @@ export function createStudio(dataDir, services={}) {
         if(context&&((p.contextRevision!==undefined&&p.contextRevision!==context.revision)||
           (p.contextToken!==undefined&&p.contextToken!==context.token)))throw Error('项目资料已更新，请刷新并重新核对「知识与验收」后发送')
         const origin=profiles
-        const inventory=selected.some(k=>needsCatalog(initial[k]))
-          ?await catalog(origin,false,selected.some(k=>hasProjectSkill(initial[k]))):emptyCatalog()
+        const inventory=await roleCatalog(origin,selected.map(k=>initial[k]))
         if(switching||p.path!==path||issue||origin!==profiles)throw Error('项目状态已变更，请刷新后重试')
         const settings=Object.fromEntries(selected.map(k=>{
           const profile=profiles.resolve(k,inventory)

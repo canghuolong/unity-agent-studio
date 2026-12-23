@@ -1,5 +1,7 @@
 // Store only user choices. Paths and tool grants are resolved from the current
 // server-side catalog on every run and never accepted from the UI.
+import { defaultSpeedModel, isSpeed, supportsSpeed } from './speeds.mjs'
+
 function check(value, message) {
   if (!value) throw new Error(message)
 }
@@ -18,7 +20,7 @@ function selection(values, label) {
 
 function normalize(input) {
   check(input && typeof input === 'object' && !Array.isArray(input), '角色配置格式无效')
-  const { model, effort, access, pipeline = false } = input
+  const { model, effort, serviceTier = '', access, pipeline = false } = input
   check(typeof pipeline === 'boolean', 'Unity CLI 设置无效')
   const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
   check(prompt.length > 0 && prompt.length <= 6000 && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(prompt),
@@ -27,11 +29,12 @@ function normalize(input) {
   check(model === '' || identifier(model), '模型标识无效')
   check(effort === '' || identifier(effort, 64), '推理强度无效')
   check(model || !effort, '使用默认模型时请同时使用默认推理强度')
+  check(isSpeed(serviceTier), '速度设置无效，请重新选择')
   const skills = selection(input.skills, '技能')
   const mcp = selection(input.mcp, 'MCP 服务')
   check(!mcp.includes('unityMCP'), '请改用工具中的 Unity CLI，旧版 Unity MCP 已停用')
   check(access !== 'isolated' || (!mcp.length && !pipeline), '独立目录不能启用 Unity CLI 或 MCP 服务')
-  return { prompt, model, effort, skills, mcp, access, pipeline }
+  return { prompt, model, effort, serviceTier, skills, mcp, access, pipeline }
 }
 
 function lookup(entries, key, id, label) {
@@ -42,11 +45,14 @@ function lookup(entries, key, id, label) {
 }
 
 function bind(config, catalog) {
+  let model
   if (config.model) {
-    const model = lookup(catalog?.models, 'id', config.model, '模型')
+    model = lookup(catalog?.models, 'id', config.model, '模型')
     check(!config.effort || (Array.isArray(model.efforts) && model.efforts.includes(config.effort)),
       '所选模型不支持该推理强度，请重新选择')
-  }
+  } else model = defaultSpeedModel(catalog, config.access)
+  check(supportsSpeed(config.serviceTier, model), '当前模型不支持该速度，请刷新列表并重新选择')
+  const fastMultiplier = config.serviceTier === 'priority' && model?.fastMultiplier
   const skills = config.skills.map(id => {
     const { name, path, source, relativePath, mode } = lookup(catalog?.skills, 'id', id, '技能')
     check(identifier(name) && identifier(path, 32767), '技能名称或路径无效，请刷新技能目录')
@@ -63,7 +69,7 @@ function bind(config, catalog) {
       '所选 MCP 服务没有有效的已批准工具，请重新选择')
     return { name, tools: [...tools] }
   })
-  return { ...config, skills, mcp }
+  return { ...config, skills, mcp, ...(fastMultiplier && { fastMultiplier }) }
 }
 
 // Copy each template exactly once, including roles that still use the built-in

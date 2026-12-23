@@ -46,7 +46,7 @@ function stubAppServer(t, responder) {
 
 test('reads only catalogs, follows model pages and strips all MCP launch data', async t => {
   const calls = stubAppServer(t, (method, params) => {
-    if (method === 'config/read') return { result: { config: { mcp_servers: {
+    if (method === 'config/read') return { result: { config: { model: 'test-b', mcp_servers: {
       unityMCP: { enabled: true, url: 'http://127.0.0.1:8000/private', env: { KEY: 'private' } },
       local: { command: 'private.exe', args: ['private'], environment_id: 'local' },
       off: { command: 'private.exe', enabled: false },
@@ -57,7 +57,7 @@ test('reads only catalogs, follows model pages and strips all MCP launch data', 
     } } } };
     if (method === 'skills/list') return { result: { data: [{ skills: [] }] } };
     if (method === 'model/list' && !params.cursor) return { result: { data: [
-      { id: 'test-a', displayName: 'A', supportedReasoningEfforts: [
+      { id: 'test-a', displayName: 'A', isDefault: true, supportedReasoningEfforts: [
         { reasoningEffort: 'low' }, { reasoningEffort: 'low' }, { reasoningEffort: 'high' },
       ] }, { id: 'hidden', hidden: true },
     ], nextCursor: 'page2' } };
@@ -69,8 +69,8 @@ test('reads only catalogs, follows model pages and strips all MCP launch data', 
   const result = await getCatalog();
   assert.deepEqual(result.warnings, []);
   assert.deepEqual(result.models, [
-    { id: 'test-a', label: 'A', efforts: ['low', 'high'] },
-    { id: 'test-b', label: 'test-b', efforts: [] },
+    { id: 'test-a', label: 'A', efforts: ['low', 'high'], serviceTiers: [], isDefault: false },
+    { id: 'test-b', label: 'test-b', efforts: [], serviceTiers: [], isDefault: true },
   ]);
   assert.deepEqual(result.mcp, [{ name: 'local' }]);
   assert.doesNotMatch(JSON.stringify(result), /private|https?:\/\//);
@@ -78,6 +78,63 @@ test('reads only catalogs, follows model pages and strips all MCP launch data', 
     'initialize', 'initialized', 'model/list', 'skills/list', 'config/read', 'model/list',
   ]);
 });
+
+test('only advertised acceleration options and numeric Fast speeds reach the catalog', async t => {
+  stubAppServer(t, method => {
+    if (method === 'config/read') return { result: { config: {} } };
+    if (method === 'skills/list') return { result: { data: [{ skills: [] }] } };
+    return { result: { data: [
+      { id: 'both', isDefault: true, serviceTiers: [
+        { id: 'priority', description: '2x speed, increased usage' }, { id: 'ultrafast' },
+        { id: 'priority' }, { id: 'flex', description: 'private' }, null,
+      ] },
+      { id: 'fast', serviceTiers: [{ id: 'priority', description: '1.5x speed' }], additionalSpeedTiers: ['ultrafast'] },
+      { id: 'legacy', additionalSpeedTiers: ['fast', 'ultrafast', 'fast', 'private'] },
+      { id: 'plain', serviceTiers: [], additionalSpeedTiers: ['fast'] },
+      { id: 'unknown', serviceTiers: [{ id: 'priority', description: '2x credits, private' }] },
+    ] } };
+  });
+  const result = await getCatalog();
+  assert.deepEqual(result.models.map(m => [m.id, m.serviceTiers, m.fastMultiplier, m.isDefault]), [
+    ['both', ['priority', 'ultrafast'], '2', true],
+    ['fast', ['priority'], '1.5', false],
+    ['legacy', ['priority', 'ultrafast'], undefined, false],
+    ['plain', [], undefined, false],
+    ['unknown', ['priority'], undefined, false],
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /private|increased usage|credits/);
+});
+
+test('only a uniquely resolved default model supplies speed options', async t => {
+  const config = { models: { new_thread: { model: 'second' } } };
+  const data = [{ id: 'first', isDefault: true }, { id: 'second' }];
+  stubAppServer(t, method => {
+    if (method === 'config/read') return { result: { config } };
+    if (method === 'skills/list') return { result: { data: [{ skills: [] }] } };
+    return { result: { data } };
+  });
+  assert.equal((await getCatalog()).models.find(m => m.isDefault)?.id, 'second');
+  config.model = 'private-model';
+  const result = await getCatalog();
+  assert.equal(result.models.some(m => m.isDefault), false);
+  assert.doesNotMatch(JSON.stringify(result), /private-model/);
+  delete config.model;
+  delete config.models;
+  data[1].isDefault = true;
+  assert.equal((await getCatalog()).models.some(m => m.isDefault), false);
+});
+
+test('project speed discovery reads only the configured model, without scanning skills or granting project tools', async t => {
+  const cwd = process.cwd()
+  const calls = stubAppServer(t, (method, params) => {
+    assert.equal(method, 'config/read')
+    assert.deepEqual(params, { cwd, includeLayers: false })
+    return { result: { config: { model: 'model-b', mcp_servers: { extra: { command: 'private' } } } } }
+  })
+  const result = await getProjectSkills(cwd, tmpdir(), { skills: false, defaultModel: true })
+  assert.deepEqual(calls.map(c => c.method), ['initialize', 'initialized', 'config/read'])
+  assert.deepEqual(result, { skills: [], warnings: [], projectDefaultModel: 'model-b' })
+})
 
 test('same-name skills retain stable distinct IDs across discovery order changes', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'studio-skills-'));

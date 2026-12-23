@@ -1,7 +1,9 @@
 import {browserStudio,workspace,test,assert} from './studio-browser.mjs'
 
 test('manage, run, archive and restore a project role without changing the global template',async t=>{
-  const w=workspace(t)
+  const w=workspace(t,{catalog:async()=>({skills:[],mcp:[],warnings:[],models:[
+    {id:'demo',label:'示例模型',isDefault:true,efforts:[],serviceTiers:['priority'],fastMultiplier:'1.5'}
+  ]})})
   await w.open(w.a)
   await browserStudio(t,w,async({page,button,shot})=>{
     await button('设置',page.locator('nav')).click()
@@ -12,6 +14,8 @@ test('manage, run, archive and restore a project role without changing the globa
     await page.getByRole('heading',{name:'性能优化 Agent',exact:true}).waitFor()
     const prompt=page.locator('#agent-prompt')
     await prompt.fill('请分析热路径的 GC Alloc。')
+    const speed=page.getByLabel('速度',{exact:true})
+    await speed.selectOption('priority')
     await button('保存并生效').click()
     await page.getByText(/已生效 · v1/).waitFor()
     await shot('custom-profile')
@@ -20,6 +24,7 @@ test('manage, run, archive and restore a project role without changing the globa
     await button('发送').click()
     await button('待验收').first().waitFor()
     assert.equal(w.calls.length,1)
+    assert.equal(w.calls[0].serviceTier,'priority')
     assert.match(w.calls[0].instructions,/热路径的 GC Alloc/)
     assert.equal(w.calls[0].writable,false)
     await button('编辑当前 Agent').click()
@@ -36,9 +41,81 @@ test('manage, run, archive and restore a project role without changing the globa
     await button('恢复性能优化').click()
     await page.getByRole('heading',{name:'性能优化 Agent',exact:true}).waitFor()
     assert.match(await prompt.inputValue(),/热路径的 GC Alloc/)
+    assert.equal(await speed.inputValue(),'priority')
     await button('全局模板').click()
     await page.getByRole('heading',{name:'主控 Agent',exact:true}).waitFor()
+    assert.equal(await speed.inputValue(),'')
     assert.equal(await page.locator('.am-roles').getByText('性能优化').count(),0)
     assert.equal(w.calls.length,1)
+  })
+})
+
+test('speed options follow model capabilities, stay independent and flag revoked tiers',async t=>{
+  const models=[
+    {id:'fast',label:'示例 A',efforts:['low'],serviceTiers:['priority'],fastMultiplier:'1.5'},
+    {id:'both',label:'示例 B',efforts:['high'],serviceTiers:['priority','ultrafast'],fastMultiplier:'2'},
+    {id:'basic',label:'示例 C',isDefault:true,efforts:[],serviceTiers:[]}
+  ]
+  const w=workspace(t,{
+    catalog:async()=>({skills:[],mcp:[],warnings:[],models:structuredClone(models)}),
+    projectSkills:async()=>({skills:[],warnings:[],projectDefaultModel:'fast'})
+  })
+  await w.open(w.a)
+  await browserStudio(t,w,async({page,button,shot})=>{
+    await button('设置',page.locator('nav')).click()
+    const roles=page.locator('.am-roles')
+    const model=page.getByLabel('模型',{exact:true}),speed=page.getByLabel('速度',{exact:true})
+    const options=()=>speed.locator('option').allTextContents()
+    await speed.waitFor()
+    const base=['跟随 Codex 默认','标准速度']
+    assert.deepEqual(await options(),[...base,'1.5 倍速 · Fast'])
+    await button('权限',page.locator('.am-tabs')).click()
+    await page.locator('.am-access label').filter({hasText:'独立目录'}).click()
+    await button('提示词与模型',page.locator('.am-tabs')).click()
+    assert.deepEqual(await options(),base)
+    await button('撤销').click()
+    await speed.selectOption('priority')
+    await model.selectOption('both')
+    assert.deepEqual(await options(),[...base,'2 倍速 · Fast','Ultrafast'])
+    assert.equal(await speed.inputValue(),'priority')
+    await speed.selectOption('ultrafast')
+    await model.selectOption('basic')
+    assert.deepEqual(await options(),base)
+    assert.equal(await speed.inputValue(),'')
+    await page.getByText(/新模型无法使用原速度/).waitFor()
+    await model.selectOption('both')
+    await speed.selectOption('ultrafast')
+    await button('保存并生效').click()
+    await page.getByText(/已生效 · v1/).waitFor()
+    await shot('agent-speed',page.locator('.am-pane'))
+    await button('程序',roles).click()
+    assert.equal(await speed.inputValue(),'')
+    await speed.selectOption('default')
+    await button('保存并生效').click()
+    await page.getByText(/已生效 · v1/).waitFor()
+    await button('主控',roles).click()
+    assert.equal(await speed.inputValue(),'ultrafast')
+    await button('配置复用').click()
+    await button('导出到文本框').click()
+    const raw=page.getByLabel('配置 JSON'),config=JSON.parse(await raw.inputValue())
+    assert.equal(config.serviceTier,'ultrafast')
+    delete config.serviceTier
+    await raw.fill(JSON.stringify(config))
+    await button('导入草稿').click()
+    assert.equal(await speed.inputValue(),'')
+    await button('撤销').click()
+    models[1].serviceTiers=['priority']
+    await button('刷新列表').click()
+    await page.getByText(/所选速度已不可用/).waitFor()
+    await page.locator('#agent-prompt').fill('调整提示词')
+    assert.ok(await button('保存并生效').isDisabled())
+    await speed.selectOption('priority')
+    assert.ok(await button('保存并生效').isEnabled())
+    await button('程序',roles).click()
+    assert.equal(await speed.inputValue(),'default')
+    await page.setViewportSize({width:390,height:844})
+    await shot('agent-speed-narrow',page.locator('.am-pane'))
+    const box=await speed.boundingBox()
+    assert.ok(box.x>=0&&box.x+box.width<=390)
   })
 })

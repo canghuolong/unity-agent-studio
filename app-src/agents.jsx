@@ -1,6 +1,7 @@
 import React,{useState,useEffect,useRef} from 'react'
 import {Check,CheckCheck,RefreshCw,RotateCcw,SlidersHorizontal,Blocks,Plug,ShieldCheck,Search,Copy,Info,LoaderCircle,FolderOpen,FolderLock,FilePenLine,ShieldAlert,ChevronRight,X,LockKeyhole,TriangleAlert,Layers3,Import} from 'lucide-react'
 import {rpc} from './bridge'
+import {speeds,accelerated,defaultSpeedModel,speedLabel,supportsSpeed} from '../plugins/unity-agent-studio/lib/speeds.mjs'
 const tabs=[['提示词与模型',SlidersHorizontal],['Skills',Blocks],['工具',Plug],['权限',ShieldCheck]]
 export const accessNames={isolated:'独立目录',read:'只读项目',write:'可申请写入',full:'完全权限'}
 const options=[
@@ -104,8 +105,8 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
  }
  function open(k){if(k===role||saving)return;selectRole(k);panel.current?.closest('main')?.scrollTo(0,0)}
  function loadOther(v){
-   const sample={prompt:v.prompt,model:v.model,effort:v.effort,access:v.access,skills:v.skills,mcp:v.mcp,pipeline:v.pipeline===undefined?false:v.pipeline}
-   if(typeof sample.pipeline!=='boolean'||typeof sample.access!=='string'||!Object.hasOwn(accessNames,sample.access)||!['model','prompt','effort'].every(k=>typeof sample[k]==='string')||
+   const sample={prompt:v.prompt,model:v.model,effort:v.effort,serviceTier:v.serviceTier===undefined?'':v.serviceTier,access:v.access,skills:v.skills,mcp:v.mcp,pipeline:v.pipeline===undefined?false:v.pipeline}
+   if(!speeds.includes(sample.serviceTier)||typeof sample.pipeline!=='boolean'||typeof sample.access!=='string'||!Object.hasOwn(accessNames,sample.access)||!['model','prompt','effort'].every(k=>typeof sample[k]==='string')||
     !['skills','mcp'].every(k=>Array.isArray(sample[k])&&sample[k].every(x=>typeof x==='string'&&!rejectKeys.includes(x))))throw Error('无法读取这段配置，请粘贴本工作台导出的 JSON。')
    const legacy=sample.mcp.includes('unityMCP')
    if(legacy){
@@ -130,7 +131,16 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
    </div>
  </div>
  if(!data)return <>{top}{roleBar}<div className="card empty">{error?<><TriangleAlert/>{error}</>:<><LoaderCircle className="spin"/>正在读取本机能力…</>}</div></>
- const {models,skills,mcp,warnings}=data.catalog, selected=models.find(x=>x.id===form.model)
+ const {models,skills,mcp,warnings}=data.catalog
+ const speedModelFor=id=>id?models.find(m=>m.id===id):defaultSpeedModel(data.catalog,form.access)
+ const speedModel=speedModelFor(form.model),tier=form.serviceTier??''
+ const selected=form.model?speedModel:undefined
+ const invalidSpeed=!supportsSpeed(tier,speedModel)
+ function selectModel(model){
+   const keep=supportsSpeed(tier,speedModelFor(model))
+   fields({model,effort:'',serviceTier:keep?tier:''})
+   if(!keep)report('新模型无法使用原速度，已改为跟随 Codex 默认。')
+ }
  const projectSkills=template?[]:skills.filter(isProject),localSkills=skills.filter(s=>!isProject(s))
  const projectIds=new Set(projectSkills.map(s=>s.id)),chosen=new Set(form.skills)
  const knownSkills=new Set([...projectIds,...localSkills.map(s=>s.id)]), knownMcp=new Set(mcp.filter(x=>x.tools.length).map(x=>x.name))
@@ -140,7 +150,7 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
  const missingModel=!!form.model&&!selected
  const toolCount=form.mcp.length+(form.pipeline?1:0), isolated=form.access==='isolated'
  const invalidSkills=missingSkills.length>0||form.skills.length>skillLimit||(isolated&&selectedProject>0)
- const valid=!!form.prompt.trim()&&form.prompt.length<=6000&&!missingModel&&!invalidSkills&&!missingMcp.length&&(!form.effort||selected?.efforts.includes(form.effort))&&!(isolated&&toolCount)
+ const valid=!!form.prompt.trim()&&form.prompt.length<=6000&&!missingModel&&!invalidSpeed&&!invalidSkills&&!missingMcp.length&&(!form.effort||selected?.efforts.includes(form.effort))&&!(isolated&&toolCount)
  const skillProps={chosen,query,only,isolated,toggle:id=>fields({skills:idsWith(form.skills,id)})}
  const localOnly=form.skills.filter(id=>!projectIds.has(id))
  const missing=(values,key)=>values.map(v=><div className="notice warning" key={v}>{v} 已不可用<button className="icon" title="移除此项" onClick={()=>fields({[key]:idsWith(form[key],v)})}><X/></button></div>)
@@ -155,13 +165,16 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
    {tab===0?<><div className="between"><label htmlFor="agent-prompt">角色提示词</label><small>{form.prompt.length} / 6000</small></div>
     <textarea id="agent-prompt" maxLength={6000} value={form.prompt} onChange={e=>fields({prompt:e.target.value})} placeholder="说明职责、处理步骤和期望的交付格式…" />
     <div className="am-pair">
-     <label>模型<select aria-label="模型" value={form.model} onChange={e=>fields({model:e.target.value,effort:''})}>
+     <label>模型<select aria-label="模型" value={form.model} onChange={e=>selectModel(e.target.value)}>
       <option value="">跟随 Codex 默认模型</option>{missingModel&&<option value={form.model}>不可用 · {form.model}</option>}
       {models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
      <label>推理强度<select aria-label="推理强度" disabled={!selected?.efforts.length} value={form.effort} onChange={e=>fields({effort:e.target.value})}>
       <option value="">模型默认</option>{selected?.efforts.map(x=><option key={x} value={x}>{efforts[x]||x} {efforts[x]&&efforts[x]!==x?' · '+x:''}</option>)}</select></label>
+     <label>速度<select aria-label="速度" value={tier} aria-invalid={invalidSpeed} onChange={e=>fields({serviceTier:e.target.value})}>
+      {invalidSpeed&&<option disabled value={tier}>不可用 · {speedLabel(tier)}</option>}
+      {speeds.filter(x=>supportsSpeed(x,speedModel)).map(x=><option key={x} value={x}>{speedLabel(x,speedModel)}</option>)}</select></label>
     </div>
-    <div className="am-note"><Info/>角色提示词会随任务提交。项目规则、沙箱与工具权限始终单独检查。</div>
+    <div className="am-note"><Info/>{!invalidSpeed&&accelerated(tier)&&'加速可能消耗更多额度。'}角色提示词会随任务提交。项目规则、沙箱与工具权限始终单独检查。</div>
    </>:tab===1?<><div className="between"><label htmlFor="skill-filter">选择任务技能</label><small>已选 {form.skills.length} 项 · 上限 {skillLimit} 项</small></div>
      <div className="am-filter"><Search/><input id="skill-filter" type="search" placeholder={template?'搜索名称或说明':'搜索名称、路径或说明'} value={query} onChange={e=>search(e.target.value)}/><button aria-pressed={only} onClick={()=>filter(!only)}>仅看已选</button></div>
      {missingSkills.length>0&&<div className="notice warning am-stale-skills">
@@ -202,7 +215,9 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
   </fieldset>
   <footer className="am-footer">
    {dirty&&tab!==3&&form.access==='full'&&current.access!=='full'&&<div className="notice am-risk"><ShieldAlert/>草稿已选择完全权限，保存前请核对「权限」页。</div>}
-   {stale?<div className="notice warning"><TriangleAlert/>其他窗口已更新角色。<button className="link" onClick={()=>show('reload')}>载入最新配置</button></div>:error?<div className="notice warning" role="alert">{error}</div>:invalidSkills?<div className="notice warning">{missingSkills.length?'请移除失效技能或刷新列表。':isolated&&selectedProject?'请移除项目技能或调整独立目录权限。':'技能最多选择 '+skillLimit+' 项。'}{tab!==1&&<button className="link" onClick={()=>changeTab(1)}>检查技能</button>}</div>:notice?<div className="am-success" role="status"><CheckCheck/>{notice}</div>:!valid?<div className="notice warning">请检查提示词、模型和不可用的技能或服务。</div>:null}
+   {stale?<div className="notice warning"><TriangleAlert/>其他窗口已更新角色。<button className="link" onClick={()=>show('reload')}>载入最新配置</button></div>:error?<div className="notice warning" role="alert">{error}</div>
+    :invalidSpeed?<div className="notice warning" role="alert">所选速度已不可用，请重新选择速度或刷新列表。{tab!==0&&<button className="link" onClick={()=>changeTab(0)}>检查速度</button>}</div>
+    :invalidSkills?<div className="notice warning">{missingSkills.length?'请移除失效技能或刷新列表。':isolated&&selectedProject?'请移除项目技能或调整独立目录权限。':'技能最多选择 '+skillLimit+' 项。'}{tab!==1&&<button className="link" onClick={()=>changeTab(1)}>检查技能</button>}</div>:notice?<div className="am-success" role="status"><CheckCheck/>{notice}</div>:!valid?<div className="notice warning">请检查提示词、模型和不可用的技能或服务。</div>:null}
    <div className="between"><button className="am-reset" disabled={locked||stale} onClick={()=>show('reset')}><RotateCcw/>恢复默认</button><div className="row"><small>{dirty?'尚未保存':form.revision?'已生效 · v'+form.revision:'默认配置'}</small>{dirty&&<button disabled={locked} onClick={()=>{removeDraft(role);fail('');report('')}}>撤销</button>}
    <button className="primary" disabled={!dirty||locked||!valid||stale} onClick={()=>commit()}><Check/>{saving?'正在保存':'保存并生效'}</button></div></div>
   </footer>
@@ -213,7 +228,7 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
  <p>也可以导出当前配置或粘贴同一台电脑上的配置 JSON。只导出提示词和选项，不包含服务凭据。</p>
  <textarea className="am-raw" aria-label="配置 JSON" placeholder="粘贴配置 JSON" value={raw} onChange={e=>transfer(e.target.value)}/>
  {error&&<p className="warning">{error}</p>}<div className="right"><button onClick={()=>{const {revision,...rest}=form;transfer(JSON.stringify(rest,null,2));fail('')}}>导出到文本框</button><button className="primary" disabled={!raw.trim()} onClick={()=>{try{loadOther(JSON.parse(raw));transfer('')}catch{fail('无法读取配置，请使用本工作台导出的 JSON。')}}}>导入草稿</button></div></>:<>
- <p>{modal==='reset'?'将立即把「'+title+'」中的'+name+' Agent 恢复为内置的提示词、默认模型、技能、工具与权限。'+effect+'。':modal==='reload'?'将舍弃此角色的草稿，读取其他窗口保存的版本。':modal==='template'?'将用最新的全局模板替换'+name+' Agent 尚未保存的草稿。请核对后再保存到本项目。':'将取消勾选'+[selectedProject&&selectedProject+' 项项目技能',form.pipeline&&'Unity CLI',form.mcp.length&&form.mcp.length+' 个 MCP 服务'].filter(Boolean).join('、')+'，保留本机技能。保存后生效。'}</p>
+ <p>{modal==='reset'?'将立即把「'+title+'」中的'+name+' Agent 恢复为内置的提示词、默认模型、速度、技能、工具与权限。'+effect+'。':modal==='reload'?'将舍弃此角色的草稿，读取其他窗口保存的版本。':modal==='template'?'将用最新的全局模板替换'+name+' Agent 尚未保存的草稿。请核对后再保存到本项目。':'将取消勾选'+[selectedProject&&selectedProject+' 项项目技能',form.pipeline&&'Unity CLI',form.mcp.length&&form.mcp.length+' 个 MCP 服务'].filter(Boolean).join('、')+'，保留本机技能。保存后生效。'}</p>
  <div className="right"><button onClick={()=>show('')}>取消</button><button className="primary" onClick={()=>{show('');if(modal==='reset')commit(true);else if(modal==='reload')refresh(true,true);else if(modal==='template')loadTemplate();else fields({access:'isolated',mcp:[],pipeline:false,skills:localOnly})}}>确认</button></div></>}
  </Sheet>}
  </>

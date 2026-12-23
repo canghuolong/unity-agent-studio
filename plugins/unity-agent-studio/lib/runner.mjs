@@ -5,6 +5,7 @@ import { statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { policies } from './capabilities.mjs';
+import { isSpeed } from './speeds.mjs';
 import { projectLocation } from './skill-path.mjs';
 import { skillReferences } from './skill-references.mjs';
 import { executable } from './platform.mjs';
@@ -119,8 +120,9 @@ function skillRules(inventory, selected, existing, cwd) {
 }
 
 function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writable, fullAccess = false, signal, onEvent, askUser, onSteer, outputSchema, probe = false, pipeline, renderSound, refineSound, attachWav, proposeKnowledge,
-  model = '', effort = '', skills = [], mcp = [], instructions = '' }) {
+  model = '', effort = '', serviceTier = '', skills = [], mcp = [], instructions = '' }) {
   if (signal?.aborted) throw abortError();
+  if (!isSpeed(serviceTier)) throw new Error('角色速度设置无效，请重新选择。');
   const hasPipeline = typeof pipeline === 'function';
   const tools = new Map();
   if (typeof readDelivery === 'function') tools.set(deliveryTool.name, [deliveryTool, readDelivery]);
@@ -256,7 +258,7 @@ function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writab
           return request(4, 'thread/start', {
             cwd, sandbox, approvalPolicy: 'never', ephemeral: true,
             ...(dynamicTools.length && { dynamicTools }),
-            ...(model && { model }), developerInstructions,
+            ...(model && { model }), ...(serviceTier && { serviceTier }), developerInstructions,
             config: {
               ...(effort && { model_reasoning_effort: effort }),
               skills: { config },
@@ -284,6 +286,11 @@ function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writab
           }
           if (model && data.model !== model) throw new Error('实际模型与角色选择不符，请刷新模型目录。');
           if (effort && data.reasoningEffort !== effort) throw new Error('所选模型不支持当前推理强度，请重新选择。');
+          // The project's default model can differ from the one seen during discovery.
+          const appliedTier = data.serviceTier === 'fast' ? 'priority' : data.serviceTier;
+          if (serviceTier && appliedTier !== serviceTier) {
+            throw new Error('Codex 未确认所选速度，任务已停止。请刷新模型列表并重新选择速度。');
+          }
           threadId = data.thread.id;
           return request(5, 'mcpServerStatus/list', { threadId });
         }
@@ -320,7 +327,7 @@ function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writab
           log(fullAccess ? '已连接 Codex · 完全权限' : writable ? '已连接 Codex · 工作区可写' : '已连接 Codex · 只读');
           if (done) return;
           return request(6, 'turn/start', {
-            threadId, ...(model && { model }), ...(effort && { effort }),
+            threadId, ...(model && { model }), ...(effort && { effort }), ...(serviceTier && { serviceTier }),
             input: [...(referenceContext ? [{ type: 'text', text: referenceContext, text_elements: [] }] : []),
               { type: 'text', text: prompt, text_elements: [] },
               ...(image ? [{ type: 'image', url: image }] : []),
@@ -420,7 +427,7 @@ export async function checkCodex() {
 }
 
 export async function runCodex({ cwd, prompt, image, readDelivery, deliveryImages = [], writable = false, fullAccess = false, signal, onEvent = () => {},
-  model, effort, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema }) {
+  model, effort, serviceTier, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema }) {
   if (!isAbsolute(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请选择有效的项目绝对路径。');
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('请输入任务内容。');
   if (typeof fullAccess !== 'boolean' || (fullAccess && writable !== true)) throw new Error('完全权限需要明确的可写任务授权。');
@@ -430,5 +437,5 @@ export async function runCodex({ cwd, prompt, image, readDelivery, deliveryImage
     deliveryImages.some(url => !readDelivery || writable || typeof url !== 'string' || url.length > 233000 ||
       !/^data:image\/(png|jpeg);base64,[\w+/]+={0,2}$/.test(url))) throw new Error('交付截图需要匹配只读任务。');
   return session({ cwd: resolve(cwd), prompt, image, readDelivery, deliveryImages, writable: writable === true, fullAccess, signal, onEvent,
-    model, effort, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema });
+    model, effort, serviceTier, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema });
 }

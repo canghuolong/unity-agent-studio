@@ -11,7 +11,7 @@ const catalog = () => ({
   mcp: [{ name: 'opengame', tools: ['read_console', 'get_status'], internal: '不对外提供' }]
 })
 const choice = () => ({
-  prompt: '按优先级审查。', model: 'dev', effort: 'high', skills: ['s1'], mcp: ['opengame'], access: 'read', pipeline: false
+  prompt: '按优先级审查。', model: 'dev', effort: 'high', serviceTier: '', skills: ['s1'], mcp: ['opengame'], access: 'read', pipeline: false
 })
 
 function fixture(t) {
@@ -27,7 +27,7 @@ test('offline defaults do not need a catalog and all returned lists are independ
   assert.deepEqual(Object.keys(defaults), Object.keys(roles))
   for (const role of Object.keys(roles)) {
     assert.deepEqual(store.resolve(role, empty), {
-      prompt: roles[role], model: '', effort: '', skills: [], mcp: [], pipeline: false,
+      prompt: roles[role], model: '', effort: '', serviceTier: '', skills: [], mcp: [], pipeline: false,
       access: role === 'code' ? 'write' : 'read', revision: 0
     })
   }
@@ -36,6 +36,42 @@ test('offline defaults do not need a catalog and all returned lists are independ
   assert.deepEqual(store.defaults().code.skills, [])
   assert.equal(store.all().code.prompt, roles.code)
   assert.deepEqual(store.resolve('code'), store.defaults().code)
+})
+
+test('old profiles inherit Codex speed without a database rewrite, explicit Standard survives a restart', t => {
+  const { db, store } = fixture(t)
+  const { serviceTier, ...legacy } = store.defaults().code
+  const body = JSON.stringify(legacy)
+  db.prepare('INSERT INTO role_profiles VALUES (?,?,?)').run('code', 3, body)
+  assert.equal(store.resolve('code', empty).serviceTier, '')
+  assert.equal(db.prepare('SELECT body FROM role_profiles').get().body, body)
+  store.save('code', { ...store.all().code, serviceTier: 'default' }, 3, empty)
+  assert.equal(createProfiles(db, roles).resolve('code', empty).serviceTier, 'default')
+  assert.equal(store.reset('code', 4).serviceTier, '')
+})
+
+test('accelerated tiers require the selected or default model to advertise support on save and resolve', t => {
+  const { store } = fixture(t)
+  const inventory = catalog()
+  inventory.models[0].serviceTiers = ['priority']
+  inventory.models.push({ id: 'other', isDefault: true, serviceTiers: ['ultrafast'] })
+  const dev = { ...choice(), serviceTier: 'priority' }
+  const auto = { ...store.defaults().art, serviceTier: 'ultrafast' }
+  for (const tier of ['fast', 'ultrafast', 'flex', null, 1, ['priority'], {}]) {
+    assert.throws(() => store.save('code', { ...dev, serviceTier: tier, serviceTiers: [tier] }, 0, inventory), /速度/)
+  }
+  assert.throws(() => store.save('art', { ...auto, serviceTier: 'priority' }, 0, inventory), /速度/)
+  assert.throws(() => store.save('art', auto, 0, empty), /模型|速度/)
+  store.save('code', dev, 0, inventory)
+  store.save('art', auto, 0, inventory)
+  assert.equal(store.resolve('code', inventory).serviceTier, 'priority')
+  assert.equal(store.resolve('art', inventory).model, '')
+  assert.equal(store.resolve('art', inventory).serviceTier, 'ultrafast')
+  inventory.models[0].serviceTiers = []
+  inventory.models[1].isDefault = false
+  assert.throws(() => store.resolve('code', inventory), /速度/)
+  assert.throws(() => store.resolve('art', inventory), /模型|速度/)
+  assert.equal(store.all().art.revision, 1)
 })
 
 test('save keeps only approved fields and returns IDs, resolve supplies fresh server-side capabilities', t => {

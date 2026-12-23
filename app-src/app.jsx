@@ -15,6 +15,7 @@ import {Knowledge} from './knowledge'
 import {Projects,Records,shortName} from './projects'
 import {Settings2,Layers} from 'lucide-react'
 import {Agents,accessNames} from './agents'
+import {speedLabel} from '../plugins/unity-agent-studio/lib/speeds.mjs'
 import {ParallelBar,FileWarnings} from './parallel'
 import {MemoryPage,MemoryTrace} from './memory'
 import {Workflows} from './workflows'
@@ -84,7 +85,8 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,la
  <div className="between"><span className="eyebrow">当前任务{t.round?' · 第 '+t.round+' 轮':''}</span><div className="row"><Status value={statusOf(t)}/>{finished&&<button className="option on" onClick={openReview}><CheckCheck/>{verdictNames[checked]||(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</button>}{busy(t)&&!sim&&<button className="stop" onClick={stop}><Square size={11} fill="currentColor"/>停止{(t.parent&&!t.dispatched)||t.dispatch?.approvedAt?'整组':''}</button>}</div></div>
  <h2 className="prompt">{t.prompt}</h2><div className="meta"><Clock3/>{time(t.created,true)}<em/> {sim?'示例任务':t.local?'本机合成':t.dispatch?'主控任务派发':t.team?'团队协作':t.fullAccess?'完全权限':t.writable?'允许写入':'只读任务'}</div>
  {t.context&&<div className="am-snapshot">项目资料 v{t.context.revision} · {t.context.enabled} 条知识 · {t.context.hasRules?'已加载开发规范':'暂无开发规范'}</div>}
- {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
+ {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''}
+ {t.profile.serviceTier!==undefined&&' · 速度 '+speedLabel(t.profile.serviceTier,t.profile)} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
  <MemoryTrace task={t} go={go}/>
  {t.question&&<button className="link chat-jump" onClick={()=>{const el=document.getElementById('chat-reply');el?.scrollIntoView({block:'nearest'});el?.querySelector('textarea')?.focus()}}>回答问题<ArrowUpRight size={15}/></button>}
  <FileWarnings task={t} roles={roles}/>

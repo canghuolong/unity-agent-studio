@@ -13,6 +13,7 @@ const idPattern = /^[\p{L}\p{N}_.-]{1,128}$/u;
 const credential = /\b(?:sk-[\w-]{12,}|gh[pousr]_[\w-]{12,}|github_pat_\w+|Bearer\s+\S+)|(?:password|passwd|api[_-]?key|secret|token|authorization|cookie)\s*[:=]|PRIVATE KEY/i;
 const safeId = value => typeof value === 'string' && idPattern.test(value) && !credential.test(value);
 const localPath = path => typeof path === 'string' && isAbsolute(path) && !/^[\\/]{2}/.test(path);
+const configuredModelId = config => config.model ?? config.models?.new_thread?.model;
 
 // Metadata only. Never forward config objects, protocol errors or subprocess logs.
 function caption(text, limit) {
@@ -59,6 +60,19 @@ function normalizeSkills(skills) {
   return [...entries.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
+function modelSpeeds(model) {
+  // An explicit serviceTiers list supersedes the legacy aliases, even when empty.
+  const legacy = Array.isArray(model.additionalSpeedTiers) ? model.additionalSpeedTiers : [];
+  const tiers = Array.isArray(model.serviceTiers) ? model.serviceTiers : legacy.map(id => ({ id }));
+  const fast = tiers.find(tier => tier?.id === 'priority' || tier?.id === 'fast');
+  const serviceTiers = [];
+  if (fast) serviceTiers.push('priority');
+  if (tiers.some(tier => tier?.id === 'ultrafast')) serviceTiers.push('ultrafast');
+  // The rate can differ across models. Don't forward free-form descriptions or parse usage multipliers.
+  const fastMultiplier = caption(fast?.description, 80).match(/^([1-9]\d?(?:\.\d{1,2})?)\s*[x×]\s*speed\b/i)?.[1];
+  return { serviceTiers, ...(Number(fastMultiplier) > 1 && { fastMultiplier }) };
+}
+
 async function models(request) {
   const found = new Map(), cursors = new Set();
   let cursor;
@@ -68,7 +82,8 @@ async function models(request) {
       const id = model.id ?? model.model;
       if (model.hidden || !safeId(id)) continue;
       const efforts = (model.supportedReasoningEfforts ?? []).map(x => x?.reasoningEffort).filter(safeId);
-      found.set(id, { id, label: caption(model.displayName, 80) || id, efforts: [...new Set(efforts)] });
+      found.set(id, { id, label: caption(model.displayName, 80) || id, efforts: [...new Set(efforts)],
+        isDefault: model.isDefault === true, ...modelSpeeds(model) });
     }
     cursor = page.nextCursor;
     if (cursor && (cursors.has(cursor) || cursors.size >= 100)) throw new Error();
@@ -146,6 +161,7 @@ export async function getCatalog(cwd = process.cwd()) {
     await request('initialize', { clientInfo: CLIENT, capabilities: {} });
     client.send('initialized', {});
     // Keep usable sections if one provider times out or is unsupported.
+    let configuredModel;
     const [modelList, skillList, serverList] = await Promise.allSettled([
       models(request),
       request('skills/list', { cwds: [cwd], forceReload: true }).then(({ data }) => {
@@ -155,7 +171,10 @@ export async function getCatalog(cwd = process.cwd()) {
         // into globally reusable template grants.
         return normalizeSkills(entry.skills.filter(s => s.scope !== 'repo'));
       }),
-      request('config/read', { cwd, includeLayers: false }).then(({ config }) => localServers(config)),
+      request('config/read', { cwd, includeLayers: false }).then(({ config }) => {
+        configuredModel = configuredModelId(config);
+        return localServers(config);
+      }),
     ]);
     for (const [key, name, result] of [
       ['models', '模型', modelList], ['skills', '技能', skillList], ['mcp', 'MCP 配置', serverList],
@@ -163,16 +182,20 @@ export async function getCatalog(cwd = process.cwd()) {
       if (result.status === 'fulfilled') catalog[key] = result.value;
       else catalog.warnings.push('未能读取' + name + '，请刷新后重试。');
     }
+    // Never infer speed support from a different default if the configured model is unavailable.
+    const defaults = catalog.models.filter(m => configuredModel == null ? m.isDefault : m.id === configuredModel);
+    for (const model of catalog.models) model.isDefault = defaults.length === 1 && model === defaults[0];
   } catch {
     catalog.warnings.push('无法连接本机 Codex。请检查 CLI 与项目目录后重试。');
   } finally { client?.close(); }
   return catalog;
 }
 
-// Query only skills with this cwd. Model / MCP discovery stays in the neutral
-// scratch directory. Never install, copy or execute the project's skill files.
-export async function getProjectSkills(project, scratch) {
+// The trusted model list and MCP grants always come from the neutral scratch
+// directory. A project can select an existing model, never supply its capabilities.
+export async function getProjectSkills(project, scratch, { skills: readSkills = true, defaultModel = false } = {}) {
   const warnings = [];
+  const result = { skills: [], warnings, ...(defaultModel && { projectDefaultModel: null }) };
   let client;
   try {
     if (!localPath(project) || !statSync(project, { throwIfNoEntry: false })?.isDirectory()) throw Error();
@@ -180,6 +203,17 @@ export async function getProjectSkills(project, scratch) {
     client = openClient(scratch || cwd);
     await client.request('initialize', { clientInfo: CLIENT, capabilities: {} });
     client.send('initialized', {});
+    if (defaultModel) {
+      try {
+        const { config } = await client.request('config/read', { cwd, includeLayers: false });
+        const id = configuredModelId(config);
+        if (id == null) delete result.projectDefaultModel;
+        else if (safeId(id)) result.projectDefaultModel = id;
+      } catch {
+        warnings.push('无法读取项目默认模型。请刷新列表或指定模型后选择加速档位。');
+      }
+    }
+    if (!readSkills) return result;
     const { data } = await client.request('skills/list', { cwds: [cwd], forceReload: true });
     const entry = data[0];
     if (entry.cwd && normalize(entry.cwd) !== cwd) throw Error();
@@ -195,8 +229,9 @@ export async function getProjectSkills(project, scratch) {
       const id = 'project-' + createHash('sha256').update(key + '\0' + skill.id).digest('hex').slice(0, 20);
       skills.push({ ...skill, id, relativePath, source: 'project', mode: 'native' });
     }
-    return { skills, warnings };
+    return { ...result, skills };
   } catch {
-    return { skills: [], warnings: ['无法获取项目技能，请检查工程路径和本机 Codex 后刷新。'] };
+    warnings.push(readSkills ? '无法获取项目技能，请检查工程路径和本机 Codex 后刷新。' : '无法读取项目默认模型，请刷新后重试。');
+    return result;
   } finally { client?.close(); }
 }

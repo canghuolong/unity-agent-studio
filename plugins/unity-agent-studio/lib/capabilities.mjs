@@ -1,3 +1,5 @@
+import { accelerated } from './speeds.mjs'
+
 // Only server names discovered locally can match this list. The UI cannot supply
 // command lines, endpoints, skill paths or its own tool names.
 const grants = new Map([
@@ -20,11 +22,12 @@ export function publicCatalog(catalog) {
   }))}
 }
 export const emptyCatalog=()=>({models:[],skills:[],mcp:[],warnings:[]})
-export const needsCatalog=profile=>!!(profile?.model||profile?.skills?.length||profile?.mcp?.length)
+export const needsCatalog=profile=>!!(profile?.model||accelerated(profile?.serviceTier)||profile?.skills?.length||profile?.mcp?.length)
 export function snapshot(profile,writable,projectAttached,fullAccess=false) {
   return {
     revision:profile.revision,pipeline:profile.pipeline,
-    model:profile.model,effort:profile.effort,
+    model:profile.model,effort:profile.effort,serviceTier:profile.serviceTier,
+    ...(profile.fastMultiplier && {fastMultiplier:profile.fastMultiplier}),
     skills:profile.skills.map(s=>s.name),mcp:profile.mcp.map(m=>m.name),
     access:fullAccess?'full':!projectAttached?'isolated':writable?'write':'read'
   }

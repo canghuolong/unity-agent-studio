@@ -310,7 +310,7 @@ test('applies a role, selected model and explicit skill without replacing local 
   });
   await run({ instructions: '角色规则', model: 'demo', effort: 'high', skills: [chosen] });
   const init = sent.find(m => m.method === 'initialize').params;
-  assert.equal(init.clientInfo.version, '2.6.0');
+  assert.equal(init.clientInfo.version, '2.7.0');
   const start = sent.find(m => m.method === 'thread/start').params;
   assert.equal(start.model, 'demo');
   assert.match(start.developerInstructions, /上级规则[\s\S]+角色规则/);
@@ -324,13 +324,76 @@ test('applies a role, selected model and explicit skill without replacing local 
 });
 
 test('blank defaults inherit the CLI model and disable unselected skills', async t => {
-  const { run, sent } = fixture(t, { inventory });
+  const { run, sent } = fixture(t, { inventory, start: { serviceTier: 'priority' } });
   await run({ model: '', effort: '', skills: [], mcp: [] });
   const start = sent.find(m => m.method === 'thread/start').params;
   const turn = sent.find(m => m.method === 'turn/start').params;
   assert.equal(start.model, undefined);
   assert.equal(turn.effort, undefined);
+  assert.ok(!('serviceTier' in start) && !('serviceTier' in turn));
   assert.deepEqual(start.config.skills.config, inventory.map(({ path }) => ({ path, enabled: false })));
+});
+
+test('each task overrides only its own thread and turn speed, independent of the CLI default', async t => {
+  for (const [requested, received] of [
+    ['default', 'default'], ['priority', 'priority'], ['ultrafast', 'ultrafast'], ['priority', 'fast'], ['', 'priority'],
+  ]) {
+    await t.test((requested || 'inherit') + ' → ' + received, async s => {
+      const { run, sent } = fixture(s, {
+        config: { service_tier: 'priority' },
+        start: { model: 'demo', reasoningEffort: 'high', serviceTier: received },
+      });
+      await run({ model: 'demo', effort: 'high', serviceTier: requested });
+      const thread = sent.find(m => m.method === 'thread/start').params;
+      const turn = sent.find(m => m.method === 'turn/start').params;
+      assert.equal(thread.serviceTier, requested || undefined);
+      assert.equal(turn.serviceTier, requested || undefined);
+      assert.equal(turn.effort, 'high');
+      assert.ok(!('service_tier' in thread.config));
+      assert.ok(!sent.some(m => m.method.includes('write')));
+    });
+  }
+});
+
+test('an explicit speed still lets the task directory determine the default model', async t => {
+  const { run, sent } = fixture(t, { start: { model: 'project-model', serviceTier: 'ultrafast' } });
+  await run({ serviceTier: 'ultrafast' });
+  for (const method of ['thread/start', 'turn/start']) {
+    const { params } = sent.find(m => m.method === method);
+    assert.ok(!('model' in params));
+    assert.equal(params.serviceTier, 'ultrafast');
+  }
+});
+
+test('an overlapping task cannot change another role’s speed', async t => {
+  const standard = fixture(t, { start: { serviceTier: 'default' } });
+  await t.test('Ultrafast while the standard thread starts', async s => {
+    const first = standard.run({ serviceTier: 'default' });
+    const ultra = fixture(s, { start: { serviceTier: 'ultrafast' } });
+    await Promise.all([first, ultra.run({ serviceTier: 'ultrafast' })]);
+    for (const method of ['thread/start', 'turn/start']) {
+      assert.equal(standard.sent.find(m => m.method === method).params.serviceTier, 'default');
+      assert.equal(ultra.sent.find(m => m.method === method).params.serviceTier, 'ultrafast');
+    }
+  });
+});
+
+test('invalid speed choices are rejected before starting Codex', async t => {
+  const { run, spawn } = fixture(t);
+  for (const serviceTier of [null, false, 0, {}, ['priority'], 'fast', 'flex', 'arbitrary']) {
+    await assert.rejects(run({ serviceTier }), /速度/);
+  }
+  assert.equal(spawn.mock.callCount(), 0);
+});
+
+test('a missing or mismatched speed acknowledgement stops before sending the prompt', async t => {
+  for (const [requested, received] of [['default', 'priority'], ['priority', null], ['ultrafast', 'priority'], ['default', undefined]]) {
+    await t.test(requested + ' → ' + received, async s => {
+      const { run, sent } = fixture(s, { start: { model: 'demo', serviceTier: received } });
+      await assert.rejects(run({ serviceTier: requested }), /速度/);
+      assert.ok(!sent.some(m => m.method === 'turn/start'));
+    });
+  }
 });
 
 test('a stale, disabled or substituted skill cannot be dispatched by path', async t => {
