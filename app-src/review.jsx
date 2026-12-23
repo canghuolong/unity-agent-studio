@@ -114,7 +114,7 @@ function Facts({record,task,Sheet}){
   </div>
 }
 export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit}){
-  const [record,put]=useState(null),[busy,lock]=useState(false)
+  const [record,put]=useState(null),[busy,lock]=useState(false),[share,allowShare]=useState(false)
   const [error,fail]=useState(''),[notice,report]=useState('')
   const call=(name,payload={})=>rpc('acceptance.'+name,{id:task.id,path:task.path,version:record?.version,...payload})
   const conflict=!!draft&&!!record&&draft.version!==record.version
@@ -171,7 +171,7 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
   function attach(e,kind){
     const file=e.target.files[0]
     e.target.value=''
-    if(file)run('attach',async()=>({kind,base64:await base64(file,kind)}))
+    if(file)run('attach',async()=>({kind,share,base64:await base64(file,kind)}))
   }
   if(!record)return <div className="wf-review"><p>{error||'正在核对交付依据…'}</p>
     {error&&<button className="link" onClick={()=>run('get')}>重新加载</button>}</div>
@@ -195,10 +195,14 @@ export function ReviewPanel({task,visible,observe,Sheet,changed,retry,draft,edit
       </div>
     </div>
     <small>截图过大时保存压缩预览。支持 170 KiB 内的 Unity Test Runner / NUnit 3 报告。更换附件后需重新验收。</small>
+    {(task.dispatched||task.dispatch?.approvedAt)&&<label className="dp-share">
+      <input type="checkbox" aria-label="共享新附件" checked={share} disabled={busy} onChange={e=>allowShare(e.target.checked)}/>
+      允许主控和直接依赖本任务的 Agent 在后续汇总或执行时读取新添加的附件
+    </label>}
     {record.files.map((file,i)=><div className="wf-file" key={file.id}>
       {file.kind==='image'?<Thumb task={task} file={file} label={file.supplied?'审图输入':'截图 '+(i+1)} Sheet={Sheet}/>:
         <strong className={file.summary.passedAll?'good':'bad'}>NUnit 通过 {file.summary.passed} / {file.summary.total} · 失败 {file.summary.failed}</strong>}
-      <small>{Math.ceil(file.bytes/1024)} KiB · {file.sha256.slice(0,10)}</small>
+      <small>{Math.ceil(file.bytes/1024)} KiB · {file.sha256.slice(0,10)}{file.shared&&' · 已允许共享'}</small>
       {file.supplied?<small>已随任务发送</small>:<button className="icon" title="移除附件" disabled={busy||conflict} onClick={()=>run('detach',{fileId:file.id})}><X/></button>}
     </div>)}
     {failedTests&&<p className="warning">存在未全部通过的测试，暂不能验收通过。</p>}

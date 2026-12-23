@@ -11,7 +11,7 @@ import {Projects,ProjectLinks,Records,shortName} from './projects'
 import {Settings2,SlidersHorizontal,BookOpen,ScrollText,Folders,Layers} from 'lucide-react'
 import {Agents,accessNames} from './agents'
 import {ParallelBar,FileWarnings} from './parallel'
-import {PlanEditor,DispatchProgress,PendingPlans} from './dispatch'
+import {PlanEditor,DispatchProgress,PendingPlans,DeliveryManifest} from './dispatch'
 import {ChatMode,ChatHistory,LiveReply,ChatInbox} from './conversation'
 const roles={
   lead:['主控',BrainCircuit,'拆解需求，调度团队，整合交付','#7255d9','拆解角色技能系统的开发任务，列出依赖和验收标准。'],
@@ -56,7 +56,7 @@ function Progress({t}){
  {t.steps.length?<><div className="track"><div style={{width:100*count/t.steps.length+'%'}}/></div>
  <div className="steps">{t.steps.map((s,i)=><div key={i} className={cls('step',s.status,busy(t)&&'active')}><i>{s.status==='completed'&&<Check size={12}/>}</i>{s.step}</div>)}</div></>:<div className="hint">{t.question?'请在下方回答问题，Agent 收到回复后会继续。':busy(t)?'等待 Agent 返回计划，可在下方查看工作记录。':'这项任务没有单独的步骤计划。'}</div>}</div>
 }
-function Details({t,tab,setTab,stop,go,all,sim,Sheet,changed,retry,quote,reviewDraft,editReview}){
+function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,reviewDraft,editReview}){
  const [copied,setCopied]=use(false),[proposing,propose]=use(false),[submitted,mark]=use(false)
  const finished=!sim&&t.status==='done'
  const [opened,remember]=use(false),[checked,observe]=use('')
@@ -73,7 +73,7 @@ function Details({t,tab,setTab,stop,go,all,sim,Sheet,changed,retry,quote,reviewD
  {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
  {t.question&&<button className="link chat-jump" onClick={()=>{const el=document.getElementById('chat-reply');el?.scrollIntoView({block:'nearest'});el?.querySelector('textarea')?.focus()}}>回答问题<ArrowUpRight size={15}/></button>}
  <FileWarnings task={t} roles={roles}/>
- {t.dispatch?<DispatchProgress task={t} all={all} go={go} Icon={Icon}/>:!t.local&&<Progress t={t}/>}
+ {t.dispatch?<DispatchProgress task={t} all={all} go={go} Icon={Icon} data={sim?null:data} Sheet={Sheet}/>:!t.local&&<><Progress t={t}/><DeliveryManifest task={t}/></>}
  {t.status==='done'&&!sim&&t.path&&<div className="wf-promote">{submitted
    ?<button className="link" onClick={()=>go('inbox')}><Check/>已加入待审核 · 查看</button>
    :<button className="link" onClick={()=>propose(true)}><Plus/>提为知识候选</button>}</div>}
@@ -406,7 +406,7 @@ function App(){
     <div className="between section-title"><h3>允许写入的任务</h3></div><TaskList items={tasks.filter(t=>t.writable)}/>
    </>:<>
     {reviewing?<PlanEditor key={detail.id} task={detail} data={data} draft={planDrafts[reviewKey]} edit={editPlan}
-      refresh={refreshChat} parallel={{active,saving:savingParallel,change:changeParallel}} Icon={Icon}/>:detail?<Details key={detail.id} quote={quote} reviewDraft={reviews[reviewKey]} editReview={editReview} changed={updateVerdict} retry={retryTask} Sheet={Sheet} t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:role==='audio'?<SoundLab key={currentPath} path={currentPath} go={go}/>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
+      refresh={refreshChat} parallel={{active,saving:savingParallel,change:changeParallel}} Icon={Icon}/>:detail?<Details key={detail.id} data={data} quote={quote} reviewDraft={reviews[reviewKey]} editReview={editReview} changed={updateVerdict} retry={retryTask} Sheet={Sheet} t={detail} tab={tab} setTab={setTab} stop={()=>show('stop')} go={go} all={tasks} sim={demo}/>:focus?<div className="empty">正在读取任务…</div>:role==='audio'?<SoundLab key={currentPath} path={currentPath} go={go}/>:<div className="intro"><Icon role={role} size={28}/><h1>{roles[role][0]} Agent</h1><p>{roles[role][2]}</p>
     <button className="suggest" onClick={()=>{text(roles[role][4]);input.current?.focus()}}>{roles[role][4]}<ArrowUpRight/></button>
     {role==='code'&&<button className="link" onClick={()=>simulate(true)}><MonitorPlay/>预览技能系统开发示例</button>}</div>}
     {!demo&&detail&&!detail.local&&<ChatHistory key={'history'+detail.id} task={detail} roleName={roles[role][0]} go={go}/>}

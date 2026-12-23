@@ -321,6 +321,40 @@ const complete = emit => emit('turn/completed', {
   turn: { id: 'turn1', status: 'completed', items: [{ type: 'agentMessage', text: '查询结束' }] },
 });
 
+test('the delivery reader only serves the bound turn and preserves paged content as JSON',async t=>{
+  const attempts=[],replies=[]
+  const args={id:'art.result',offset:4096}
+  const tool='studio_read_delivery'
+  const messages=[{turnId:'foreign'},{threadId:'foreign'},{namespace:'foreign'},{arguments:{...args,path:'secret.txt'}},
+    {arguments:{...args,offset:-1}},{arguments:{...args,offset:'4096'}},{}]
+  const {run,sent}=fixture(t,{
+    turn:({output})=>messages.forEach((m,i)=>output(call(390+i,{tool,arguments:args,...m}))),
+    toolReply({id,result,emit}){
+      replies.push([id,result])
+      if(replies.length===messages.length)complete(emit)
+    }
+  })
+  await run({readDelivery:async input=>{attempts.push(input);return {data:'结尾💎',nextOffset:null}}})
+  assert.deepEqual(attempts,[args])
+  assert.deepEqual(replies.filter(([,r])=>r.success).map(([id])=>id),[396])
+  assert.deepEqual(JSON.parse(replies.find(([id])=>id===396)[1].contentItems[0].text),{data:'结尾💎',nextOffset:null})
+  const setup=sent.find(m=>m.method==='thread/start').params
+  assert.deepEqual(setup.dynamicTools.map(t=>t.name),[tool])
+  assert.equal(setup.sandbox,'read-only')
+})
+
+test('Codex final deliveries retain the tail beyond the former message cap with credential filtering intact',async t=>{
+  const text='长源码元素'.repeat(39000)+'\napi_key=not-a-real-secret\nEND💎'
+  const {run}=fixture(t,{turn:({emit})=>{
+    emit('item/completed',{item:{type:'agentMessage',phase:'final_answer',text}})
+    complete(emit)
+  }})
+  const {result}=await run()
+  assert.ok(result.endsWith('END💎'))
+  assert.ok(!result.includes('not-a-real-secret'))
+})
+
+
 test('pipeline is disabled by default and a forged request cannot activate it', async t => {
   const { run, sent } = fixture(t, { turn: ({ output }) => output(call(71)) });
   await assert.rejects(run({ pipeline: true }), /权限/);

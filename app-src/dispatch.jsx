@@ -1,8 +1,9 @@
 import React,{useState as use} from 'react'
-import {ArrowUpRight,Check,ChevronRight,ClipboardList,GitFork,Plus,Save,Send,TriangleAlert,X} from 'lucide-react'
+import {ArrowUpRight,Check,ChevronRight,ClipboardList,GitFork,Plus,RefreshCw,Save,Send,TriangleAlert,X} from 'lucide-react'
 import {accessChoices,checkedTasks,nameOf,workers} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 import {promptTargets,taskLimit} from '../plugins/unity-agent-studio/lib/parallel.mjs'
 import {rpc} from './bridge'
+import {prepareVisual} from './review'
 import {ParallelBar} from './parallel'
 
 const accessNames={full:'完全权限',write:'项目写入',read:'只读项目',isolated:'独立目录'}
@@ -128,7 +129,7 @@ export function PlanEditor({task,data,draft,edit,refresh,parallel,Icon}){
     </fieldset>
     <section className="card dp-confirm">
       <div className="dp-row"><strong>{rows.length} 个任务 · 主控只读汇总</strong><small>预计再调用 Codex {rows.length+1} 次</small></div>
-      <p>每个角色按自身配置读取适用知识。前置交付将分享给依赖它的角色，主控收到各项结果并给出验收建议。最终由你确认。</p>
+      <p>每个角色按自身配置读取适用知识。主控和直接依赖的角色可读取交付全文、WAV 与已共享的证据。连接项目的角色还可核对未变更的已跟踪源码。最终由你确认。</p>
       {full&&!data.fullAccessUsed&&<p className="am-risk">首次使用完全权限 · 可访问工作目录外的文件、执行命令和联网。</p>}
       {full&&project?.git?.reason&&<p className="am-risk">{project.git.reason}。完全权限仍可派发，请保留已有改动。</p>}
       {conflict&&<p className="am-risk" role="status"><TriangleAlert/> 文件冲突提醒 · {conflict}。可继续派发或添加依赖。</p>}
@@ -150,7 +151,89 @@ export function PlanEditor({task,data,draft,edit,refresh,parallel,Icon}){
   </div>
 }
 
-export function DispatchProgress({task,all,go,Icon}){
+export function DeliveryManifest({task}){
+  const manifest=task.handoff
+  if(!manifest)return null
+  const {items,warnings}=manifest
+  return <details className="dp-manifest">
+    <summary>交付资料 · {items.length} 份{warnings.length?' · '+warnings.length+' 项异常':''}</summary>
+    <small>全文和附图直接随任务发送。其余资料由当前 Agent 分段读取。点击文件名可查看校验值。</small>
+    {warnings.map((w,i)=><p className="warning" key={i}>{w}</p>)}
+    {items.map(item=><details key={item.id}>
+      <summary><span>{item.id} · {item.name}</span><small>{item.chars?item.chars.toLocaleString()+' 字':Math.ceil(item.bytes/1024)+' KiB'}
+        {' · '}{item.inline?'已附全文':item.inResult?'随全文提供':item.image?'已附图':'按需读取'}{item.reads?' · 已读 '+item.reads+' 段':''}</small></summary>
+      <code>SHA-256 {item.sha256}</code>
+    </details>)}
+  </details>
+}
+
+function Recheck({task,data,Sheet,go,close}){
+  const [files,keep]=use([]),[includeEvidence,include]=use(false),[busy,lock]=use(false),[error,fail]=use('')
+  const [selection]=use(()=>({revision:data.agents.lead.revision,contextToken:data.context?.token}))
+  const stale=selection.revision!==data.agents.lead.revision||selection.contextToken!==data.context?.token
+  const size=reports=>new TextEncoder().encode(JSON.stringify(reports)).length
+  async function choose(e){
+    const picked=Array.from(e.target.files)
+    e.target.value=''
+    if(!picked.length||busy)return
+    fail('');lock(true)
+    try{
+      const next=[...files]
+      if(next.length+picked.length>16)throw Error('最多补充 16 份材料')
+      for(const file of picked){
+        const name=file.name
+        if(next.some(f=>f.name===name))throw Error('已选择同名材料，请先移除旧文件')
+        if(/\.(png|jpe?g)$/i.test(name)){
+          const {base64}=await prepareVisual(file)
+          next.push({name,base64})
+        }else{
+          if(!/\.(txt|json|md)$/i.test(name)||file.size>228*1024)throw Error('请选择 228 KiB 内的 JSON、TXT、Markdown 或截图')
+          const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer())
+          if(!text.trim()||text.includes('\0'))throw Error('所选材料必须为非空 UTF-8 文本')
+          next.push({name,text})
+        }
+        if(size(next)>228*1024)throw Error('材料合计超出 228 KiB，请减少文件或缩小截图')
+      }
+      keep(next)
+    }catch(e){fail(e.message)}finally{lock(false)}
+  }
+  async function submit(){
+    if(busy||stale)return
+    fail('');lock(true)
+    try{
+      const {id}=await rpc('dispatch.resummarize',{...selection,id:task.id,path:task.path,version:task.dispatch.version,
+        confirmed:true,includeEvidence,reports:files})
+      go('lead',id)
+    }catch(e){fail(e.message);lock(false)}
+  }
+  return <Sheet title="重新汇总验收" onClose={close}>
+    <div className="dp-recheck">
+      <div className="dp-info">只读主控 · 调用 Codex 1 次 · 沿用 {task.dispatch.tasks.length} 个成员任务</div>
+      <p>将交付全文、原有 WAV、已共享证据和本次补充材料交给主控。不会重跑成员或覆盖原验收记录，新汇总由你单独验收。</p>
+      <label className="dp-share"><input type="checkbox" checked={includeEvidence} disabled={busy} onChange={e=>include(e.target.checked)}/>
+        同时发送本次主控和成员任务中仅供人工查看的截图与测试 XML</label>
+      <div className="dp-row">
+        <label className="wf-upload"><Plus/>补充验证材料
+          <input type="file" aria-label="补充验证材料" multiple accept=".json,.md,.txt,image/png,image/jpeg" disabled={busy} onChange={choose}/>
+        </label>
+        <small>{files.length} / 16 份 · {files.length?Math.ceil(size(files)/1024):0} / 228 KiB</small>
+      </div>
+      <small>可选 JSON、TXT、Markdown 或截图。大图会压缩。材料仅用于本轮，发送前请检查隐私信息。</small>
+      {files.map(f=><div key={f.name} className="dp-row dp-input">
+        <span>{f.name}</span>
+        <button disabled={busy} className="icon" aria-label={'移除 '+f.name} onClick={()=>keep(files.filter(v=>v!==f))}><X/></button>
+      </div>)}
+      {(error||stale)&&<p className="warning" role="alert">{stale?'配置或项目资料已更新，请关闭后重新核对。':error}</p>}
+      <div className="dp-actions">
+        <button className="link" disabled={busy} onClick={close}>取消</button>
+        <button className="primary" disabled={busy||stale} onClick={submit}><RefreshCw/>确认重新汇总</button>
+      </div>
+    </div>
+  </Sheet>
+}
+
+export function DispatchProgress({task,all,go,Icon,data,Sheet}){
+  const [recheck,open]=use(false)
   const {phase,tasks,approvedAt}=task.dispatch
   if(!approvedAt)return <p>{phase==='planning'?'正在只读拆解，审核后才会派发。':'清单尚未派发。'}</p>
   const done=tasks.filter(r=>r.status==='done').length
@@ -158,7 +241,12 @@ export function DispatchProgress({task,all,go,Icon}){
     <div className="dp-row">
       <h3>{phase==='complete'?'主控验收建议':phase==='summarizing'?'主控正在汇总':'派发进度'}</h3>
       <small>{done} / {tasks.length} 已交付</small>
+      {data&&phase==='complete'&&<button className="link" onClick={()=>open(true)}><RefreshCw size={14}/>重新汇总</button>}
     </div>
+    {task.dispatch.recheckOf&&<div className="dp-row"><small>本次仅重新汇总，成员未重新执行。</small>
+      <button className="link" onClick={()=>go('lead',task.dispatch.recheckOf)}>查看原汇总<ArrowUpRight/></button></div>}
+    {recheck&&<Recheck {...{task,data,Sheet,go}} close={()=>open(false)}/>}
+    <DeliveryManifest task={task}/>
     {task.dispatch.conclusion&&<div className="dp-summary">{task.dispatch.conclusion}</div>}
     {tasks.map(row=>{
       const name=nameOf(row.role),brief=all.find(t=>t.id===row.id)

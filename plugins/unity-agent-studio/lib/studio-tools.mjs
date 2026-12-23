@@ -14,6 +14,9 @@ export const renderTool=tool('studio_render_sfx',
   '使用本机合成器生成一个游戏音效 WAV 到当前任务，最多四个。不写入工程。pitch 为半音，level 为峰值百分比，seed 为变体编号。',
   {preset:{type:'string',enum:Object.keys(presets)},durationMs:integer(60,5000),pitch:integer(-12,12),
     level:integer(5,95),seed:integer(1,9999)})
+export const deliveryTool=tool('studio_read_delivery',
+  '只读当前任务交付清单内的资料。传清单 id 和 offset（首段 0，后续用 nextOffset，null 为末段）。文本返回原文，二进制按字节返回 Base64。不可传路径或任务号。',
+  {id:text(96),offset:integer(0,Number.MAX_SAFE_INTEGER)})
 export const proposalTool=tool('studio_propose_knowledge',
   '提出一条有事实依据、可复用的项目经验，附上来源或验证证据。仅进入待审核列表，不会启用或写入项目。',
   {title:text(80),body:text(4000),evidence:text(1200)})

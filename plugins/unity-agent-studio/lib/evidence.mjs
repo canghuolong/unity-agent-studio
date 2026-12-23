@@ -6,13 +6,13 @@ export const digest=value=>createHash('sha256').update(value).digest('hex')
 
 // Track only files reported by a writable run, never a path supplied via an
 // evidence upload or by a model tool. Do not store source bytes in the report.
-function fingerprint(root,name,budget) {
+function checkedBytes(root,name,budget) {
   const limit=8*1024*1024
   const parts=name.split('/')
   const path=join(root,...parts)
   for(let i=0;i<parts.length;i++){
     const info=lstatSync(join(root,...parts.slice(0,i+1)),{throwIfNoEntry:false})
-    if(!info)return 'deleted'
+    if(!info)return
     if(info.isSymbolicLink() || (i<parts.length-1?!info.isDirectory():!info.isFile()||info.nlink!==1))
       throw Error('文件无法跟踪')
     if(i===parts.length-1) {
@@ -21,7 +21,24 @@ function fingerprint(root,name,budget) {
     }
   }
   if(relative(path,realpathSync.native(path)))throw Error('文件路径已改变')
-  return digest(readFileSync(path))
+  const bytes=readFileSync(path)
+  if(bytes.length>limit)throw Error('文件超过校验上限')
+  return bytes
+}
+function fingerprint(root,name,budget) {
+  const bytes=checkedBytes(root,name,budget)
+  return bytes?digest(bytes):'deleted'
+}
+
+// The name and hash must come from the completed writer's verified record.
+// A new file at the same name must never be substituted for that delivery.
+export function trackedSource(root,{path,hash},budget){
+  if(!root||hash==='deleted'||!/^Assets\//.test(path)||!/[.](?:cs|shader|hlsl|cginc|compute|js|mjs|ts|html?|css|txt|md|uxml|uss)$/i.test(path)||
+    path.split('/').some(p=>!p||p.startsWith('.')||/[\\:\x00-\x1f]/.test(p)))return
+  try{
+    const bytes=checkedBytes(root,path,budget)
+    if(bytes&&digest(bytes)===hash&&!bytes.includes(0))return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)
+  }catch{} // Non-text, removed, or outside the bounded set. Keep the hash only.
 }
 export function trackFiles(root,files) {
   const budget={left:32*1024*1024},tracked=[],seen=new Set()

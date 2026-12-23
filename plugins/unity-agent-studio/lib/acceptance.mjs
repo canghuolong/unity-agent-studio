@@ -80,6 +80,11 @@ function report(t,r) {
   if(r.stale.length)lines.push('- 需复验的内容 '+r.stale.join('，'))
   if(t.dispatch?.phase==='complete'){
     lines.push('','## 主控派发与验收建议','','- 审核派发时间 '+new Date(t.dispatch.approvedAt).toISOString())
+    if(t.dispatch.recheckOf)lines.push('- 重新汇总自 '+t.dispatch.recheckOf+' · 沿用原成员任务，未重复派发')
+    for(const item of t.handoff?.items||[]){
+      lines.push('- '+item.id+' · '+item.name+' · '+item.bytes+' 字节 · '+item.sha256+
+        (item.inline?' · 已附全文':item.inResult?' · 随全文提供':item.image?' · 已附图':' · 可按需读取')+(item.reads?' · 已读取 '+item.reads+' 段':''))
+    }
     lines.push('',t.dispatch.conclusion,'')
     for(const row of t.dispatch.tasks){
       const access={full:'完全权限',write:'项目写入',read:'只读项目',isolated:'独立目录'}[row.executedAccess||row.access]
@@ -158,7 +163,7 @@ export function createAcceptance(db,documents){
   // A single human review covers the whole batch. Checking the child records
   // here prevents a stale asset or a failed test from passing via the parent.
   function batchEvidence(t){
-    const issues=[],deliveries=[]
+    const issues=[...(t.handoff?.warnings||[])],deliveries=[]
     for(const item of t.dispatch.tasks){
       const prefix=nameOf(item.role)+' Agent · '
       const delivery={role:item.role,files:[]}
@@ -214,6 +219,7 @@ export function createAcceptance(db,documents){
       }else if(action==='acceptance.attach'){
         if(record.files.length>=5)throw Error('每项任务最多添加 5 份证据')
         const {meta,bytes}=parseAttachment(p)
+        if(p.share===true&&(t.dispatched||t.dispatch?.approvedAt))meta.shared=true
         if(record.files.some(f=>f.sha256===meta.sha256))throw Error('证据已添加')
         attach.run(meta.id,t.id,bytes)
         record.files.push(meta)

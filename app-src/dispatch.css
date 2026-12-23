@@ -50,6 +50,25 @@
 .dp-suggestions{margin:10px 0;padding:10px 12px;background:var(--soft);border-radius:9px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .dp-suggestions small{flex:1;min-width:160px}
 .dp-suggestions .link{padding:0}
+
+.dp-manifest{min-width:0;margin:8px 0;color:var(--ink);font-size:13px;overflow-wrap:anywhere}
+.dp-manifest>summary{color:var(--purple);font-weight:600}
+.dp-manifest summary{cursor:pointer;padding:5px 0}
+.dp-manifest details{border-top:1px solid var(--line);padding:3px 0}
+.dp-manifest>small{display:block;margin:2px 0 9px}
+.dp-manifest summary small{display:inline-block;margin-left:10px}
+.dp-manifest code{font-size:11px;color:var(--dim)}
+.dp-recheck{display:flex;flex-direction:column;gap:12px;margin-top:16px;min-width:0}
+.dp-recheck .dp-info{padding:11px 14px}
+.dp-recheck .dp-input{justify-content:space-between;background:var(--bg);border:1px solid var(--line);padding:4px 10px;border-radius:8px}
+.dp-recheck .dp-input span{flex:1;min-width:0;overflow-wrap:anywhere}
+.dp-share{display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.5;cursor:pointer}
+.dp-share input{accent-color:var(--btn);width:15px;height:15px;margin:2px 0 0;flex-shrink:0}
+.dp-recheck .dp-actions{margin-top:6px}
+.dp-recheck .dp-row small{margin-left:auto}
+.dp-progress .dp-recheck p{margin:0;line-height:1.65}
+.dp-progress .dp-recheck .dp-actions button{margin-left:0}
+
 @media(max-width:800px){
   .dp-editor,.dp-confirm,.dp-heading{padding-left:14px;padding-right:14px}
   .dp-fields{grid-template-columns:minmax(0,1fr);gap:7px}
