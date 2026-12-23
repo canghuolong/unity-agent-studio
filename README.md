@@ -1,13 +1,16 @@
 # Unity Agent 工作台
 
-**v2.2.0 · Windows 和 macOS（Apple Silicon、Intel）· Codex 插件**
+**v2.3.0 · Windows 和 macOS（Apple Silicon、Intel）· Codex 插件**
 
 在自己的电脑上连接 Unity 项目，把任务交给主控、策划、程序、美术、音效、测试或审查 Agent。可以单独分配任务，也可以让主控拆解需求，审核清单后一键派发给各角色，最后由主控汇总验收建议。每位成员使用自己的 Codex 登录和本地工作目录。
 
-## 试用 v2.2
+## 试用 v2.3
+
+- **选定最终版本**　在已完成的主控派发里打开「任务验收 → 选定最终版本」，对照当前和历史交付，试听候选 WAV，查看来源任务与 SHA-256。只有确认后才记录选择。
+- **核对接入和测试**　检查程序与测试仍在引用哪些文件。旧版依据和 Unity 实测分开标注。打开[关联返工建议](docs/guide.md#选定最终版本和检查交付关联)，审核后只重跑需要修改和复验的角色。
 
 - **工作台**　在「待我处理」直接回答问题、审核派发或验收最新交付。常用角色可按项目固定。点「新任务」选直接派发、主控拆解或固定五阶段团队协作。[四个入口和待办](docs/guide.md#四个入口和待办)
-- **基于原件修改**　在验收页或版本对比中选择 WAV，填写一句修改要求并预览返工清单。默认保留其他成员的最新交付，确认后再执行。
+- **基于原件修改**　在验收页或版本对比中选择 WAV，填写一句修改要求并预览返工清单。其他成员优先保留已选定的交付，未选定时沿用最新交付，确认后再执行。
 
 ## 协作与验收
 
@@ -83,7 +86,7 @@ node scripts/install.mjs --github
 前端已随工作台发布，日常使用无需安装前端依赖。维护者在仓库根目录使用新版 Node.js 24 运行以下命令。
 
 - `node scripts/test.mjs` 运行离线测试，覆盖知识审核、Markdown 归属、任务验收、音效合成、角色、权限、跨平台路径与安装器。
-- `node --test --test-concurrency=1 "scripts/test-*.mjs"` 运行可选浏览器回归，覆盖验收预览、定向返工、编辑器操作、自定义角色、工作流和记忆。使用已构建的页面、临时数据和模拟角色回复。需本机 Chrome，并能从 `app-src` 或 `STUDIO_BUILD_MODULES` 指定的依赖目录加载 `playwright-core`。也可用 `STUDIO_CHROME_PATH` 指定浏览器可执行文件。
+- `node --test --test-concurrency=1 "scripts/test-*.mjs"` 运行可选浏览器回归，覆盖最终版本选定、关联返工、验收预览、定向返工、编辑器操作、自定义角色、工作流和记忆。使用已构建的页面、临时数据和模拟角色回复。需本机 Chrome，并能从 `app-src` 或 `STUDIO_BUILD_MODULES` 指定的依赖目录加载 `playwright-core`。也可用 `STUDIO_CHROME_PATH` 指定浏览器可执行文件。
 - `node scripts/verify-install.mjs` 使用临时配置目录，实际安装并检查原生启动脚本、MCP 和本机页面。需要 Codex CLI，测试无需登录。
 - `node scripts/verify-install.mjs --github` 检查 GitHub 已发布版本。请在与公开默认分支对应的源码上运行。
 

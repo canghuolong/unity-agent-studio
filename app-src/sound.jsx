@@ -85,7 +85,7 @@ function Player({clip,adjust,variant,sync,isSource,revise,singleEdit}){
     </div>
     {edit&&<small className="sfx-proof">原件 {edit.sourceName} · 前 {edit.startMs} ms 保留
       {edit.toneHz>0?' · 泛音 '+edit.toneHz+' Hz':''}{edit.gainDb10?' · 尾音 '+edit.gainDb10/10+' dB':''}</small>}
-    {revise&&<button type="button" className="link rw-adjust" onClick={()=>{stopSounds();revise()}}>
+    {revise&&<button type="button" className="link rw-adjust" onClick={()=>{stopSounds();revise(clip)}}>
       <RotateCcw/>{edit?'基于精修版修改':'基于 '+variant+' 修改'}
     </button>}
     {error&&<p className="warning" role="alert">{error}</p>}
@@ -139,13 +139,16 @@ export function SoundLab({path,go,initial,onClose}){
   </section>
 }
 
-export function SavedClip({t,index,adjust,variant,sync,isSource,revise}){
+export function SavedClip({t,index,adjust,variant,sync,isSource,revise,expected}){
   const [clip,put]=useState(null),[error,fail]=useState('')
   useEffect(()=>{
     let current=true
-    rpc('audio.read',{path:t.path,id:t.id,index}).then(data=>{if(current)put(data)}).catch(e=>{if(current)fail(e.message)})
+    rpc('audio.read',{path:t.path,id:t.id,index}).then(data=>{
+      if(expected&&expected!==data.sha256)throw Error('所选音效已变化，请重新核对。')
+      if(current)put(data)
+    }).catch(e=>{if(current)fail(e.message)})
     return ()=>{current=false}
-  },[t.id,t.path,index])
+  },[t.id,t.path,index,expected])
   return clip?<Player clip={clip} adjust={adjust} variant={variant} sync={sync} isSource={isSource} revise={revise} singleEdit={!!clip.refinement&&t.audio?.length===1}/>:<p role={error?'alert':'status'}>{variant&&'音效 '+variant+' · '}{error||'正在读取 WAV…'}</p>
 }
 

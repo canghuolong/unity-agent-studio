@@ -67,7 +67,8 @@ export function createStudio(dataDir, services={}) {
   const workflow=createWorkflows(db)
   const documents=createContext(db,services.development?{overlay:dataDir}:{})
   const inbox=createInbox(db,documents)
-  const acceptance=createAcceptance(db,documents)
+  const editions=createVersions(db,detail)
+  const acceptance=createAcceptance(db,documents,{detail,versions:editions.versions,getSound:sounds.get})
   const memory=projectMemory(db,{detail,inbox,review:t=>acceptance.dispatch('acceptance.get',t,{},save)})
   function reviewAction(action,t,p,proof){
     const result=acceptance.dispatch(action,t,p,save,proof)
@@ -76,7 +77,7 @@ export function createStudio(dataDir, services={}) {
       const activeJob=editor.current(t)
       if(activeJob)result.editorJob=activeJob
     }
-    if(['acceptance.review','acceptance.attach','acceptance.detach'].includes(action)){
+    if(['acceptance.review','acceptance.attach','acceptance.detach','acceptance.select'].includes(action)){
       // A memory failure must never undo a successful human review.
       try{
         const item=memory.onReview(t,result)
@@ -86,7 +87,6 @@ export function createStudio(dataDir, services={}) {
     return result
   }
   const desk=createDesk(db,detail)
-  const editions=createVersions(db,detail)
   const editor=editorJobs({verify:services.verifyEditor,checkPath,
     get:p=>acceptance.dispatch('acceptance.get',detail(p.id),{},save),
     attach:(p,file,proof)=>reviewAction('acceptance.attach',detail(p.id),{...file,version:p.version,share:p.share},proof)})
@@ -377,7 +377,7 @@ export function createStudio(dataDir, services={}) {
         handoff=createHandoff({
           deliveries:settings.deliveries,attached,writable:t.writable,
           review:settings.mode==='summary'?{includeEvidence:settings.includeEvidence}:null,
-          inputs:settings.inputs,prior:settings.prior,
+          inputs:settings.inputs,prior:settings.prior,selection:settings.selection,
           record:child=>acceptance.dispatch('acceptance.get',child,{},save),
           attachment:(child,fileId)=>acceptance.dispatch('acceptance.file',child,{fileId},save),
           originalSound:(child,edit)=>{
@@ -470,6 +470,7 @@ export function createStudio(dataDir, services={}) {
       audio?.verify()
       t.status='done'
       acceptance.capture(t,{...proof,visual:picture,criteria:settings.criteria,verifyEntries:settings.verifyEntries,
+        selection:settings.mode==='summary'?settings.selection:undefined,
         material:t.team&&settings.participants.length?settings.context:material,
         participants:t.team?settings.participants:[t.role]})
       for(const lesson of proposals) {
@@ -550,7 +551,13 @@ export function createStudio(dataDir, services={}) {
     if(p.approved!==true)throw Error('请审核派发清单后再执行')
     if(!codex.available||issue)throw Error(issue||codex.detail||'Codex 不可用')
     const origin=profiles,initial=profiles.all()
-    const change=rework?editions.prepare(p,initial):null
+    function prepare(){
+      const next=editions.prepare(p,initial)
+      if(p.deliveryVersion!==acceptance.delivery.source(p.id).deliveryVersion)
+        throw Error('最终版本或验收记录已变更，请重新审核返工清单')
+      return next
+    }
+    const change=rework?prepare():null
     const rows=change?.rows||checkedTasks(p.tasks,initial)
     const selected=['lead',...rows.filter(r=>r.action!=='keep').map(r=>r.role)]
     function validate(role,live=profiles.all()){
@@ -564,7 +571,7 @@ export function createStudio(dataDir, services={}) {
     // No await after the second version check. Project switches, changes from
     // another window and two approvals racing through inspect cannot replay.
     if(rework)checkPath(p)
-    const source=rework?editions.prepare(p,initial).prior:reviewPlan(p)
+    const source=rework?prepare().prior:reviewPlan(p)
     if(profiles!==origin||issue||!codex.available||path&&fresh.path!==path)throw Error('项目状态已变更，请刷新后重试')
     if(p.parallel!==parallelEnabled())throw Error('并行设置已变更，请重新审核')
     const live=profiles.all()
@@ -590,7 +597,10 @@ export function createStudio(dataDir, services={}) {
     settings.context=context
     settings.leadContext=selectKnowledge(context,source.knowledgeIds,['lead'])
     if(source.previousId)settings.leadHistory=conversationHistory(source.previousId,'lead',detail,!!path&&settings.lead.access==='isolated')
-    if(change)settings.rework=change.workers
+    if(change){
+      settings.rework=change.workers
+      settings.selection=acceptance.delivery.carry(source,rows)
+    }
     const children=new Map(change?.retained)
     let root=source
     db.exec('SAVEPOINT approve_dispatch')
@@ -675,7 +685,7 @@ export function createStudio(dataDir, services={}) {
       const {decision,evidence,...assignment}=row
       return assignment
     })
-    const settings={lead,leadContext,inputs,prior,useMemory:p.useMemory,includeEvidence:p.includeEvidence===true}
+    const settings={lead,leadContext,inputs,prior,selection:acceptance.delivery.carry(prior,tasks,{recheck:true}),useMemory:p.useMemory,includeEvidence:p.includeEvidence===true}
     const root=create('lead','重新汇总 · '+original.prompt)
     root.status='running'
     if(connected&&prior.knowledgeIds)root.knowledgeIds=prior.knowledgeIds
@@ -729,7 +739,11 @@ export function createStudio(dataDir, services={}) {
         }
       }
       case 'dispatch.approve':return approveDispatch(p)
-      case 'dispatch.versions':checkPath(p);return editions.versions(p.id)
+      case 'dispatch.versions':{
+        checkPath(p)
+        const history=editions.versions(p.id)
+        return {...history,...acceptance.delivery.source(history.latestId)}
+      }
       case 'dispatch.rework':return approveDispatch(p,true)
       case 'dispatch.resummarize':return resummarize(p)
       case 'dispatch.save':{
@@ -750,6 +764,7 @@ export function createStudio(dataDir, services={}) {
       }
       case 'history': return history(p)
       case 'editor.verify':case 'editor.result':case 'editor.cancel':return editor.dispatch(action,p)
+      case 'acceptance.check': case 'acceptance.select':
       case 'acceptance.get': case 'acceptance.review': case 'acceptance.report': case 'acceptance.source': case 'acceptance.previews':
       case 'acceptance.attach': case 'acceptance.file': case 'acceptance.detach':{
         checkPath(p)

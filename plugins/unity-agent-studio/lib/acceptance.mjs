@@ -1,4 +1,5 @@
 import {nameOf} from './dispatch.mjs'
+import {createDeliveries} from './delivery.mjs'
 import {reviewPreviews} from './preview.mjs'
 import {randomUUID} from 'node:crypto'
 import {digest,parseAttachment,trackFiles,changedFiles} from './evidence.mjs'
@@ -72,6 +73,34 @@ function evaluate(state,p) {
   return {verdict,items}
 }
 
+function selectionLines(selection){
+  return selection.picks.map(p=>'- '+nameOf(p.role)+' · 第 '+p.edition+' 版 · '+(p.path||p.name)+
+    ' · 来源任务 '+p.taskId+' · '+p.source+' · SHA-256 '+p.sha256)
+}
+
+function deliveryReport(r){
+  const d=r.delivery
+  if(!d||!d.options.length&&!r.selection&&!d.warnings.length)return []
+  const lines=['','## 最终版本','']
+  if(r.selection){
+    lines.push('- 选定时间 '+new Date(r.selection.at).toISOString()+' · 组合指纹 '+r.selection.hash,
+      ...selectionLines(r.selection))
+    if(r.selection.from)lines.push('- 沿用自 '+r.selection.from+'，仅保留未修改的选项')
+  }else lines.push('尚未选定最终版本。')
+  for(const old of r.selectionHistory||[])lines.push('','### 先前选定 · '+new Date(old.at).toISOString(),...selectionLines(old))
+  lines.push('','## 交付关联检查','','- '+d.unity.label+' · '+d.unity.reason)
+  for(const warning of d.warnings)lines.push('- 注意 · '+warning)
+  if(!r.selection)return lines
+  if(d.historical.length)lines.push('- 以下选定项来自历史交付，与原汇总的成员不同 · '+d.historical.map(nameOf).join('、'))
+  for(const row of d.checks){
+    lines.push('- '+nameOf(row.role)+' · '+row.label+' · '+row.reason)
+    for(const f of row.findings)lines.push('  - '+f.where+' 第 '+f.line+' 行 · '+f.name+' · '+
+      ({selected:'选定版本',other:'其他版本',ambiguous:'同名待核对'}[f.match])+(f.byHash?' · SHA-256':''))
+  }
+  for(const s of d.suggestions)lines.push('- 关联返工建议 · '+nameOf(s.role)+' · '+s.feedback.replaceAll('\n',' '))
+  return lines
+}
+
 function report(t,r) {
   const lines=['# 任务验收报告','','- 任务 ID '+t.id,'- 角色 '+t.role,
     '- 结论 '+labels[r.verdict],'- 生成时间 '+new Date().toISOString(),
@@ -98,7 +127,7 @@ function report(t,r) {
     lines.push('','### 成员运行证据','')
     for(const group of r.deliveries){
       const {commands,files,skipped,sounds}=group
-      lines.push('- '+nameOf(group.role)+' Agent · 跟踪文件 '+files.length+' 个')
+      lines.push('- '+(group.edition?'选定的第 '+group.edition+' 版':'')+nameOf(group.role)+' Agent · 跟踪文件 '+files.length+' 个')
       for(const path of files)lines.push('  - '+path)
       if(skipped)lines.push('  - 未跟踪文件 '+skipped+' 个')
       if(commands)lines.push('  - 本地命令 '+commands.total+' 次，失败或无成功退出码 '+commands.failed+' 次')
@@ -106,7 +135,7 @@ function report(t,r) {
     }
     for(const issue of r.dispatchIssues)lines.push('- 需处理 '+issue)
   }
-  lines.push('','## 验收标准','')
+  lines.push(...deliveryReport(r),'','## 验收标准','')
   r.criteria.forEach((c,i)=>{
     const outcome=r.items[i]
     lines.push('- '+c.label+(c.entryId?' / '+c.entryId:'')+' · '+(outcome?labels[outcome.status]+' · '+outcome.evidence:'尚未核对'))
@@ -139,6 +168,7 @@ function report(t,r) {
   for(const h of r.history) {
     lines.push('- '+new Date(h.at).toISOString()+' · '+labels[h.verdict])
     h.items.forEach((item,i)=>lines.push('  - '+(i+1)+' · '+labels[item.status]+' · '+item.evidence))
+    if(h.selection)lines.push('  - 当时选定的组合 '+h.selection.hash,...selectionLines(h.selection))
     for(const sha of h.attachments)lines.push('  - 附件 '+sha)
   }
   return lines.join('\n').replaceAll('<','&lt;').replaceAll('>','&gt;')+'\n'
@@ -146,9 +176,10 @@ function report(t,r) {
 
 // Evidence is private to the selected task. The dashboard and model-visible
 // status API never receive Markdown text, screenshots, or full test logs.
-export function createAcceptance(db,documents){
+export function createAcceptance(db,documents,services){
   db.exec('CREATE TABLE IF NOT EXISTS acceptance (task TEXT PRIMARY KEY, body TEXT NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS review_files (id TEXT PRIMARY KEY, task TEXT NOT NULL, content BLOB NOT NULL)')
+  const delivery=services&&createDeliveries({db,...services})
   const lookup=db.prepare('SELECT body FROM acceptance WHERE task=?')
   const write=db.prepare('INSERT OR REPLACE INTO acceptance VALUES(?,?)')
   const attach=db.prepare('INSERT INTO review_files VALUES(?,?,?)')
@@ -156,6 +187,7 @@ export function createAcceptance(db,documents){
   const lookupFile=db.prepare('SELECT content FROM review_files WHERE id=? AND task=?')
   function capture(t,info){
     const record=initial(t,info)
+    if(info?.selection&&t.dispatch?.phase==='complete')record.selection=info.selection
     if(info?.visual){
       // Each task owns its own immutable copy, even for a paired check.
       const meta={...info.visual.meta,id:randomUUID(),supplied:true}
@@ -174,11 +206,13 @@ export function createAcceptance(db,documents){
   }
   // A single human review covers the whole batch. Checking the child records
   // here prevents a stale asset or a failed test from passing via the parent.
-  function batchEvidence(t){
+  function batchEvidence(t,selection){
     const issues=[...(t.handoff?.warnings||[])],deliveries=[]
-    for(const item of t.dispatch.tasks){
-      const prefix=nameOf(item.role)+' Agent · '
-      const delivery={role:item.role,files:[]}
+    const archived=(selection?.picks||[]).filter(p=>!t.dispatch.tasks.some(item=>item.id===p.taskId))
+      .map(p=>({id:p.taskId,role:p.role,status:'done',edition:p.edition}))
+    for(const item of [...t.dispatch.tasks,...archived]){
+      const prefix=(item.edition?'选定的第 '+item.edition+' 版':'')+nameOf(item.role)+' Agent · '
+      const delivery={role:item.role,files:[],...(item.edition&&{edition:item.edition})}
       deliveries.push(delivery)
       if(item.status!=='done'){issues.push(prefix+(item.error||'未交付'));continue}
       const child=lookup.get(item.id)
@@ -211,13 +245,26 @@ export function createAcceptance(db,documents){
       if(!entry||used.roles.some(role=>entry.roles&&!entry.roles.includes(role)))throw Error('条目已停用、移除或不再适用')
       return {entry,revision,changed:entryHash(entry)!==used.hash}
     }
-    const current=snapshot(t,record,documents)
-    if(t.dispatch?.phase==='complete'){
-      Object.assign(current,batchEvidence(t))
-      if(current.dispatchIssues.length&&current.verdict==='accepted')current.verdict='stale'
+    const batch=t.dispatch?.phase==='complete'&&t.dispatch.approvedAt&&t.role==='lead'
+    if(action==='acceptance.check'){
+      if(!batch||p.version!==record.version||!Array.isArray(p.keys)||
+        Object.keys(p).some(k=>!['path','id','version','keys'].includes(k)))throw Error('验收记录已变更或选项无效，请重新核对')
+      return delivery.inspect(t,{...snapshot(t,record,documents),...batchEvidence(t,record.selection)},p.keys)
     }
-    if(action==='acceptance.get')return current
-    if(action==='acceptance.report')return {markdown:report(t,current)}
+    function view(){
+      const state=snapshot(t,record,documents)
+      if(t.dispatch?.phase==='complete'){
+        Object.assign(state,batchEvidence(t,record.selection))
+        if(batch&&delivery){
+          state.delivery=delivery.inspect(t,state)
+          state.dispatchIssues.push(...state.delivery.failed)
+        }
+        if(state.dispatchIssues.length&&state.verdict==='accepted')state.verdict='stale'
+      }
+      return state
+    }
+    if(action==='acceptance.get')return view()
+    if(action==='acceptance.report')return {markdown:report(t,view())}
     if(action==='acceptance.file'){
       const meta=record.files.find(f=>f.id===p.fileId)
       const bytes=meta&&lookupFile.get(meta.id,t.id)?.content
@@ -227,15 +274,25 @@ export function createAcceptance(db,documents){
     if(p.version!==record.version)throw Error('验收记录已变更，请刷新后再提交')
     db.exec('SAVEPOINT review_task')
     try{
-      if(action==='acceptance.review'){
-        const result=evaluate(current,p)
+      if(action==='acceptance.select'){
+        if(!batch)throw Error('仅可选定已完成的主控派发交付')
+        delivery.select(t,record,p)
+      }else if(action==='acceptance.review'){
+        const result=evaluate(view(),p)
         Object.assign(record,result)
-        record.history.push({...result,at:Date.now(),attachments:record.files.map(f=>f.sha256)})
+        record.history.push({...result,at:Date.now(),attachments:record.files.map(f=>f.sha256),
+          ...(record.selection&&{selection:record.selection})})
         if(record.history.length>30)record.history.shift()
       }else if(action==='acceptance.attach'){
         if(record.files.length>=5)throw Error('每项任务最多添加 5 份证据')
         const {meta,bytes}=parseAttachment(p)
-        if(editorProof)meta.editor=editorProof
+        if(editorProof){
+          meta.editor=editorProof
+          if(view().delivery?.confirmed){
+            meta.selectionHash=record.selection.hash
+            meta.selectionVersion=record.selection.since
+          }
+        }
         if(p.share===true&&(t.dispatched||t.dispatch?.approvedAt))meta.shared=true
         if(record.files.some(f=>f.sha256===meta.sha256))throw Error('证据已添加')
         attach.run(meta.id,t.id,bytes)
@@ -253,12 +310,13 @@ export function createAcceptance(db,documents){
       write.run(t.id,JSON.stringify(record))
       t.verdict=record.verdict
       save(t)
+      const updated=view()
       db.exec('RELEASE review_task')
-      return {...current,...record,verdict:current.stale.length?'stale':record.verdict}
+      return updated
     }catch(error){
       db.exec('ROLLBACK TO review_task; RELEASE review_task')
       throw error
     }
   }
-  return {capture,dispatch}
+  return {capture,dispatch,delivery}
 }

@@ -45,17 +45,18 @@ function sourceOf(task,index,other){
     (!edit.sourceTaskId||edit.sourceTaskId===task.audioSource)
 }
 
-export function ReviewMedia({task,compareWith,revise}){
+export function ReviewMedia({task,compareWith,revise,selectedAudio,selectedEffect,reviseSelected}){
   const [expand,toggle]=useState(false)
   const [data,set]=useState(null),[attempt,retry]=useState(0)
   const [index,pick]=useState(0),[run,start]=useState(0)
-  const {id,path}=task
-  const clips=task.audio||[]
+  const {path}=task,id=selectedEffect?.taskId||task.id
+  const clips=selectedAudio?[selectedAudio]:task.audio||[]
+  const audioTask=selectedAudio?{path,id:selectedAudio.taskId,audio:clips}:task
   // Put the source take beside the edit without changing the A/B lettering.
   const tracks=clips.map((clip,i)=>{
     const isSource=!!compareWith?.audio?.some(other=>sourceOf(task,i,other))
     const matched=isSource||!!compareWith?.audio?.some((_,n)=>sourceOf(compareWith,n,clip))
-    return {i,isSource,matched}
+    return {i:selectedAudio?.clipIndex??i,isSource,matched}
   }).sort((a,b)=>Number(b.matched)-Number(a.matched))
   const extras=tracks.some(t=>t.matched)?tracks.filter(t=>!t.matched).length:0
   const effect=data?.effects?.[index]
@@ -67,12 +68,17 @@ export function ReviewMedia({task,compareWith,revise}){
   useEffect(()=>{
     let active=true
     if(!task.local)rpc('acceptance.previews',{id,path}).then(result=>{
-      if(active)set(result)
+      if(!active)return
+      if(selectedEffect){
+        const effects=result.effects.filter(e=>e.sha256===selectedEffect.sha256)
+        if(!effects.length)result.warnings.push('所选美术没有匹配的 HTML 预览，请核对交付文件。')
+        set({...result,effects})
+      }else set(result)
     }).catch(error=>{if(active)set({error:error.message})})
     const hide=()=>{if(document.hidden)stop()}
     document.addEventListener('visibilitychange',hide)
     return ()=>{active=false;document.removeEventListener('visibilitychange',hide)}
-  },[id,path,attempt])
+  },[id,path,attempt,selectedEffect?.sha256])
   if(!clips.length&&!effect&&!data?.warnings?.length&&!data?.error)return null
   const title=effect?(clips.length?'特效与音效预览':'特效预览'):'音效试听'
   return <section className="rv-media" aria-label={title}>
@@ -104,8 +110,8 @@ export function ReviewMedia({task,compareWith,revise}){
           </div>}
         </div>}
         {clips.length>0&&<div className="rv-sounds" style={tracks.some(t=>t.matched)?{order:-1}:undefined}>
-          {tracks.filter(t=>!extras||expand||t.matched).map(({i,isSource})=><SavedClip key={i} t={task} index={i} isSource={isSource}
-            revise={revise&&task.audioSource?()=>revise(task,'audio',i):null}
+          {tracks.filter(t=>!extras||expand||t.matched).map(({i,isSource})=><SavedClip key={i} t={audioTask} index={i} isSource={isSource} expected={selectedAudio?.sha256}
+            revise={selectedAudio?reviseSelected:revise&&task.audioSource?()=>revise(task,'audio',i):null}
             variant={String.fromCharCode(65+i)} sync={effect?replay:null}/>)}
           {extras>0&&<button type="button" className="link rw-expand" aria-expanded={expand} onClick={()=>{stopSounds();toggle(!expand)}}>
             {expand?'收起其他版本':'展开其他 '+extras+' 个版本'}

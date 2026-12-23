@@ -160,7 +160,11 @@ export function ReviewPanel({launch,task,output,visible,observe,Sheet,changed,re
       if(action==='review'){
         edit(null)
         report('已记录 · '+verdictNames[updated.verdict])
-      }else if(draft)edit({...draft,version:updated.version})
+      }else if(draft){
+        const next=action==='select'?draft.items.map(item=>item?.status==='pass'?{...item,status:''}:item):draft.items
+        edit({...draft,items:next,version:updated.version})
+      }
+      if(action==='select')report((updated.selection?'已保存最终版本。':'已清除选定。')+(draft?'请复查当前验收草稿。':'仍需人工验收。'))
       if(action==='get'){
         refreshMedia(n=>n+1)
         if(draft)report('已核对最新记录，保留本页草稿，请复查后提交。')
@@ -172,6 +176,8 @@ export function ReviewPanel({launch,task,output,visible,observe,Sheet,changed,re
     const next=record.criteria.map((_,i)=>{
       const row=task.dispatch.tasks[i],old=items[i]
       if(!row||old?.status||old?.evidence)return old||{status:'',evidence:''}
+      const check=record.delivery?.confirmed&&record.delivery.checks.find(c=>c.role===row.role)
+      if(row.decision==='pass'&&check&&check.status!=='current')return {status:'insufficient',evidence:check.label+' · '+check.reason}
       return {status:row.decision,evidence:row.evidence}
     })
     edit({version:record.version,items:next})
@@ -201,7 +207,8 @@ export function ReviewPanel({launch,task,output,visible,observe,Sheet,changed,re
     {!!record.dispatchIssues?.length&&<div className="notice warning" role="alert"><TriangleAlert/><span>以下派发任务需处理，暂时无法确认通过。{record.dispatchIssues.join(' / ')}</span></div>}
     {record.stale.length>0&&<div role="alert" className="notice warning"><TriangleAlert/>任务依据已改变，需重新执行后复验 · {record.stale.join('，')}</div>}
     {visible&&(data&&task.dispatch?.phase==='complete'
-      ?<Editions shortcut={shortcut} consume={consume} task={task} data={data} go={go} Sheet={Sheet} draft={draft} mediaRevision={mediaRevision}/>
+      ?<Editions shortcut={shortcut} consume={consume} task={task} data={data} go={go} Sheet={Sheet} draft={draft} mediaRevision={mediaRevision}
+        review={{record,busy,conflict,error,hasDraft:!!draft,save:keys=>run('select',{keys,confirmed:true})}}/>
       :<ReviewMedia task={task} key={mediaRevision}/>)}
     {data&&<ReviewMemory key={'memory-'+record.version} task={task} record={record} go={go}/>}
     <Facts task={task} Sheet={Sheet} record={record}/>

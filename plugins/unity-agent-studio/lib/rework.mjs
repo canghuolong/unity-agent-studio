@@ -48,7 +48,7 @@ export function createVersions(db,detail){
     return {seriesId,latestId:latest?.id,items}
   }
   function prepare(p,profiles){
-    if(!only(p,['id','path','version','approved','tasks','revisions','parallel','branch','contextToken','useMemory'])||p.approved!==true)
+    if(!only(p,['id','path','version','approved','tasks','revisions','parallel','branch','contextToken','useMemory','deliveryVersion'])||p.approved!==true)
       throw Error('请明确审核本次返工安排')
     const prior=detail(p.id),{seriesId,latestId,items}=versions(p.id)
     if(latestId!==p.id)throw Error('已有更新的交付，请在最新版本返工')
