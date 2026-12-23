@@ -1,0 +1,91 @@
+.lib-trigger{padding:5px 9px;margin-right:10px;gap:7px;color:var(--dim);background:var(--bg);border:1px solid var(--line);font-size:13px}
+.lib-trigger kbd{font-family:inherit;font-size:11px;background:var(--card);border:1px solid var(--line);border-radius:5px;padding:0 5px;margin-left:18px}
+.lib-trigger:hover,.lib-trigger:focus-visible{color:var(--purple);background:var(--soft)}
+.lib-dialog{width:min(740px,94vw);color:var(--ink);background:var(--card);border:1px solid var(--line);padding:0;border-radius:18px;box-shadow:0 20px 90px #15133338;overflow:hidden;max-width:none;max-height:none}
+.lib-dialog::backdrop{background:#13132d5e;backdrop-filter:blur(3px)}
+.lib-panel{display:flex;flex-direction:column;max-height:85dvh;overflow:auto;overscroll-behavior:contain}
+.lib-top,.lib-tabs,.lib-controls,.lib-result,.lib-footer,.lib-info>span,.lib-top h2,.lib-suggestions>strong{display:flex;align-items:center;gap:9px;min-width:0}
+.lib-top{padding:13px 16px 13px 23px;border-bottom:1px solid var(--line);flex:none}
+.lib-top>svg,.lib-top h2 svg{color:var(--purple);width:21px;height:21px}
+.lib-top input[type=search]{flex:1;min-width:0;background:transparent;border:none;padding:6px;font-size:16px;outline:0}
+.lib-top:focus-within{border-color:var(--purple)}
+.lib-top input::-webkit-search-cancel-button{display:none}
+.lib-top h2{flex:1;font-size:17px}
+.lib-tabs{padding:13px 19px 9px;gap:3px;flex:none;flex-wrap:wrap}
+.lib-tabs button{padding:5px 11px;font-size:13px;color:var(--dim);border-radius:8px;gap:4px}
+.lib-tabs button[aria-pressed=true]{background:var(--soft);color:var(--purple);font-weight:620}
+.lib-tabs svg,.lib-dialog .icon svg,.lib-dialog .link svg,.lib-trigger svg,.lib-action svg{width:15px;height:15px}
+.lib-scroll{overflow:auto;scrollbar-width:thin;min-height:98px;height:min(45dvh,440px);padding:0 12px 10px}
+.lib-scroll ul{padding:0;margin:0;list-style:none}
+.lib-scroll li{display:flex;align-items:center;gap:3px;padding:4px 8px;border-radius:10px}
+.lib-scroll li:hover,.lib-scroll li:focus-within{background:var(--bg)}
+.lib-scroll .empty{margin-top:min(9dvh,70px);color:var(--dim);gap:8px}
+.lib-scroll .empty svg{width:27px;height:27px}
+.lib-scroll .lib-more{margin:auto;display:flex}
+.lib-result{flex:1;gap:12px;text-align:left;justify-content:flex-start;padding:9px 6px}
+.lib-result:hover{background:transparent}
+.lib-info{display:grid;gap:3px;min-width:0;flex:1}
+.lib-info strong,.lib-info small,.lib-footer small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lib-info strong{max-width:75%;flex:none}
+.lib-info>span small{font-size:11px}
+.lib-mark{display:grid;place-items:center;width:34px;height:34px;flex:none;border-radius:10px;color:var(--purple);background:var(--soft)}
+.lib-skill,.lib-workflow{color:var(--green);background:color-mix(in srgb,var(--green) 10%,var(--card))}
+.lib-specialty{color:#bd7a24;background:#e4a8401a}
+.lib-action{display:flex;align-items:center;color:var(--dim);font-size:12px;gap:2px}
+.lib-result:hover .lib-action{color:var(--purple)}
+.lib-star[aria-pressed=true] svg{fill:#efb74e;color:#dba133}
+.lib-controls{gap:0;flex:none}
+.lib-footer{border-top:1px solid var(--line);padding:8px 19px 8px 25px;flex:none}
+.lib-footer small:first-child{margin-right:auto;max-width:60%}
+.lib-categories{padding:0 23px 5px;flex:none}
+.lib-categories select{max-width:55%;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--ink);font:inherit;font-size:12px;padding:5px 7px}
+.lib-error{padding:7px 22px;font-size:12px;color:var(--danger)}
+.lib-edit,.lib-confirm{padding:20px 24px 24px;display:grid;gap:18px;min-width:0;overflow-wrap:anywhere}
+.lib-confirm p{white-space:pre-wrap;max-height:17dvh;overflow:auto;margin:0}
+.lib-confirm .right,.lib-edit .between{flex-wrap:wrap}
+.lib-edit .row{margin-left:auto;gap:6px}
+.lib-conflict{border-radius:10px;background:var(--soft);padding:12px}
+.lib-conflict p{white-space:pre-wrap;max-height:13dvh;overflow:auto}
+.lib-fields{display:grid;grid-template-columns:1.6fr 1fr;gap:16px}
+.lib-edit label{display:grid;gap:7px;min-width:0;font-size:13px}
+.lib-edit textarea{border:1px solid var(--line);background:var(--bg);border-radius:9px;margin:0;padding:12px;max-height:36dvh}
+.lib-edit textarea:focus-visible{border-color:var(--purple)}
+.lib-suggestions{border-top:1px solid var(--line);padding-top:15px;margin-top:16px;font-size:13px}
+.lib-suggestions>strong{margin-bottom:6px;font-size:14px}
+.lib-suggestions>strong svg{color:var(--purple)}
+.lib-suggest,.lib-suggest>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lib-suggest{justify-content:space-between;padding:7px 0}
+.lib-suggest b{font-weight:600;overflow-wrap:anywhere}
+.lib-suggest small{display:block;margin-top:3px}
+.lib-suggest button{background:var(--bg);font-size:12px;gap:3px;padding:5px 7px;border:1px solid var(--line);border-radius:7px}
+.lib-suggest button.assigned{color:var(--green)}
+.lib-suggest button:hover{background:var(--soft);color:var(--purple)}
+.lib-suggest button svg{width:13px;height:13px}
+.lib-suggestions>small{display:block;margin-top:5px}
+@media(max-width:1100px){
+  .lib-trigger{margin-right:1px;padding:8px;border:0;background:transparent}
+  .lib-trigger svg{width:17px;height:17px}
+  .lib-trigger kbd,.lib-trigger span{display:none}
+}
+@media(max-width:650px){
+  .lib-top{padding:10px 8px 10px 15px;gap:4px}
+  .lib-top input[type=search]{font-size:14px}
+  .lib-tabs{padding:10px;gap:2px}
+  .lib-tabs button{font-size:12px;padding:5px 5px}
+  .lib-tabs button svg{display:none}
+  .lib-scroll{padding-inline:6px}
+  .lib-scroll li{padding-inline:4px;gap:0}
+  .lib-result{gap:7px}
+  .lib-info>span{gap:4px}
+  .lib-info strong{font-size:13px}
+  .lib-mark{width:28px;height:28px;border-radius:7px}
+  .lib-action{display:none}
+  .lib-dialog .icon{padding:7px}
+  .lib-edit,.lib-confirm{padding:15px;gap:14px}
+  .lib-categories,.lib-footer{padding-inline:14px}
+  .lib-fields{grid-template-columns:1fr;gap:12px}
+  .lib-confirm .right{gap:3px}
+  .lib-confirm button{font-size:13px}
+  .pr-block .between,.pr-block .between .row{flex-wrap:wrap}
+  header .tools .icon,header .lib-trigger{padding:6px}
+}

@@ -19,6 +19,7 @@ import { createContext } from './context.mjs'
 import {projectMemory} from './memory.mjs'
 import {createDesk} from './desk.mjs'
 import {createDrafts} from './drafts.mjs'
+import {createLibrary} from './library.mjs'
 import {createWorkflows} from './workflows.mjs'
 import {customAgents} from './custom-agents.mjs'
 import { createProfiles } from './profiles.mjs'
@@ -65,6 +66,7 @@ export function createStudio(dataDir, services={}) {
   const sounds=soundBank(db)
   const templates=createProfiles(db,roles)
   const custom=customAgents(db,roles)
+  const library=createLibrary(db)
   const workflow=createWorkflows(db)
   const documents=createContext(db,services.development?{overlay:dataDir}:{})
   const inbox=createInbox(db,documents)
@@ -733,6 +735,20 @@ export function createStudio(dataDir, services={}) {
       case 'desk.visit':checkPath(p);return desk.visit(p)
       case 'draft.get':case 'draft.save':case 'draft.discard':checkPath(p);return drafts.dispatch(action,p)
       case 'desk.pin':checkPath(p);return desk.pin(p,profiles)
+      case 'library.list':case 'library.save':case 'library.delete':case 'library.favorite':case 'library.move':
+        checkPath(p);return library(action,p)
+      case 'library.skills':{
+        checkPath(p)
+        if(Array.isArray(p)||Object.keys(p).some(k=>!['path','refresh'].includes(k))||
+          (p.refresh!==undefined&&typeof p.refresh!=='boolean'))throw Error('技能列表参数无效')
+        const scope=profiles
+        const current=await catalog(scope,p.refresh===true)
+        checkPath(p)
+        if(scope!==profiles)throw Error('项目已变更，请刷新后重试')
+        const {skills,warnings}=publicCatalog(current)
+        const assignments=Object.fromEntries(Object.entries(scope.all()).map(([role,config])=>[role,config.skills]))
+        return {skills,warnings,assignments}
+      }
       case 'parallel.set':{
         checkPath(p)
         if(typeof p.enabled!=='boolean')throw Error('请明确指定并行开关状态')

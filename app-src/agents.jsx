@@ -44,12 +44,12 @@ function SkillGroup({project,skills,chosen,query,only,isolated,toggle}){
 }
 
 import {Roster} from './custom-agents'
-export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,setDrafts,goRole,online,openProject,path='',projectName,global,setGlobal}){
+export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,meta,apply,drafts,setDrafts,goRole,online,openProject,path='',projectName,global,setGlobal,skillQuery}){
  const template=!path||!!global
  const target={path,scope:template?'global':'project'}
  const title=template?'全局模板':projectName||path
  const effect=template?'供新项目和独立空间使用，已有项目保持原配置':'仅影响本项目的新任务'
- const [data,load]=useState(null),[tab,changeTab]=useState(0),[wait,loading]=useState(false),[saving,save]=useState(false)
+ const [data,load]=useState(null),[tab,changeTab]=useState(skillQuery?1:0),[wait,loading]=useState(false),[saving,save]=useState(false)
  const [query,search]=useState(''),[notice,report]=useState(''),[error,fail]=useState(''),[modal,show]=useState('')
  const [only,filter]=useState(false),[source,from]=useState(''),[raw,transfer]=useState('')
  const ids=Object.keys(allRoles),name=allRoles[role][0],panel=useRef(),active=useRef(false),selectedRole=useRef(role)
@@ -75,7 +75,7 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
  }
  // The host keys each editor by project and scope. Ignore late responses after a switch.
  useEffect(()=>{active.current=true;refresh();return()=>{active.current=false}},[])
- useEffect(()=>{search('');filter(false);fail('');report('');show('')},[role])
+ useEffect(()=>{search(skillQuery||'');filter(false);fail('');report('');show('')},[role,skillQuery])
  async function commit(reset=false){
    if(saving||wait||!form||stale)return
    const k=role

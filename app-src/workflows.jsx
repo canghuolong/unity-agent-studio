@@ -91,12 +91,12 @@ export function SaveWorkflow({task,rows,Sheet,disabled}){
   </>
 }
 
-export function Workflows({data,Icon,go,openProject}){
+export function Workflows({data,Icon,go,openProject,initial}){
   const {path}=data
-  const [list,load]=useState(),[selected,choose]=useState(''),[prompt,edit]=useState('')
+  const [list,load]=useState(),[selected,choose]=useState(initial||''),[prompt,edit]=useState('')
   const [error,fail]=useState(''),[busy,lock]=useState(false),[confirm,remove]=useState(false)
   const items=list?[...list.items,...list.examples]:[]
-  const current=items.find(item=>item.id===selected)||items[0]
+  const current=selected?items.find(item=>item.id===selected):items[0]
   const missing=current?.tasks.filter(t=>!data.agents[t.role])||[]
   function select(id){choose(id);remove(false);fail('')}
   async function refresh(){
@@ -132,6 +132,7 @@ export function Workflows({data,Icon,go,openProject}){
               <strong>{item.name}</strong><small>{item.tasks.map(t=>nameOf(t.role)).join(' · ')}</small></button>
           </React.Fragment>)}
         </section>
+        {list&&selected&&!current&&<p role="alert" className="notice warning">所选模板已不可用，请从列表重新选择。</p>}
         {current&&<section className="card wg-detail">
           <div className="wg-line"><h2>{current.name}</h2>
             {list.items.includes(current)&&(confirm?<><button className="link" onClick={()=>remove(false)}>取消</button>

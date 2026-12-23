@@ -134,3 +134,12 @@ test('keep a single sound request with duration or exclusions on the audio role'
     assert.equal(recommend({goal},true).route,'audio',goal)
   }
 })
+
+test('a goal excluding a required deliverable never silently proposes a template that orders it',()=>{
+  for(const goal of ['优化打击感，不做音效','制作拾取反馈，不需要特效','做技能，不要写代码']){
+    const plan=recommend({goal},true)
+    assert.equal(plan.route,'plan',goal)
+    assert.ok(plan.prompt.includes(goal))
+    assert.match(plan.reason,/排除/)
+  }
+})

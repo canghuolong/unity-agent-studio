@@ -7,6 +7,7 @@ import {matchSpecialties,specialties} from './specialties.mjs'
 import {modes,scenes,recommend} from './producer.mjs'
 import {TuningCard} from './tuning'
 import {openDraft,useDraft,DraftStatus} from './drafts'
+import {SkillSuggestions} from './library'
 
 const icons={combat:Swords,skill:WandSparkles,motion:PanelsTopLeft,pickup:Gem,balance:Scale,tutorial:Signpost,
   experience:MessagesSquare,performance:Gauge,resources:Boxes,prototype:Gamepad2,regression:Bug,tuning:SlidersHorizontal}
@@ -94,7 +95,7 @@ function Preview({plan,Icon,data}){
   </>
 }
 
-export function Producer({value,update,data,go,Icon,prepare,status,clearing,flush,problem}){
+export function Producer({value,update,data,go,Icon,prepare,status,clearing,flush,problem,library,inventory,roles,manageSkill}){
   const {goal='',mode='auto',scene='',specialty='',tuning={}}=value
   const plan=recommend(value,!!data.path)
   const [busy,lock]=useState(false),[error,fail]=useState(''),[conflict,block]=useState(false)
@@ -131,7 +132,9 @@ export function Producer({value,update,data,go,Icon,prepare,status,clearing,flus
       <fieldset disabled={busy||clearing} className="card pr-form">
         <div className="pr-block">
           <div className="between"><label htmlFor="pr-goal">制作目标{card&&<small> · 可选</small>}</label>
-            <small>{goal.length} / 4600</small></div>
+            <div className="row"><button className="link" onClick={()=>library('prompts')}>提示词库</button>
+              {goal.trim()&&<button className="link" onClick={()=>library('saveGoal')}>存为提示词</button>}
+              <small>{goal.length} / 4600</small></div></div>
           <textarea id="pr-goal" aria-label="制作目标" value={goal} rows={3} maxLength={4600} placeholder={placeholder}
             onChange={e=>change({goal:e.target.value})}/>
           {status(busy||clearing)}
@@ -152,6 +155,7 @@ export function Producer({value,update,data,go,Icon,prepare,status,clearing,flus
         </div>
         {card&&<div className="pr-block"><h3>参数调整卡</h3><TuningCard value={tuning} onChange={next=>change({tuning:next})}/></div>}
         {plan.person&&!card&&<DirectionPicker person={plan.person} selected={specialty} pick={id=>change({mode:'quick',specialty:id})}/>}
+        <SkillSuggestions {...{inventory,plan,goal,roles,manageSkill}}/>
         {!plan.person&&<button className="link pr-single" onClick={()=>change({mode:'quick'})}><UserRound/>改用快速模式，指定专业方向</button>}
       </fieldset>
       <section className="card pr-preview" aria-label="执行方案">

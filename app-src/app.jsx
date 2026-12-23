@@ -3,6 +3,8 @@ import {createRoot} from 'react-dom/client'
 import {BrainCircuit,Gamepad2,CodeXml,Palette,FlaskConical,ScanSearch,Box,FolderOpen,ChevronDown,ChevronRight,ArrowUp,Plus,Square,PanelLeft,Layers3,Clock3,GitBranch,WifiOff,RefreshCw,Check,ClipboardList,Terminal,FileCode2,ShieldCheck,X,ArrowRight,UsersRound,ArrowUpRight,Unplug,FolderGit2,MonitorPlay,Copy,LoaderCircle,Sun,Moon,TriangleAlert,CircleCheck,LockKeyhole,ShieldAlert,FolderCog,Network,Info,ChevronLeft,CheckCheck} from 'lucide-react'
 import {Navigation,Sections,Shortcuts,Directory,DeskInbox,NewTask,todoCount} from './desk'
 import {Producer,ProducerEntry,useProducerDraft} from './producer'
+import {Library,SearchButton,useLibrarySkills} from './library'
+import {Star,LibraryBig} from 'lucide-react'
 import {rpc,version} from './bridge'
 import {ReviewPanel,verdictNames} from './review'
 import {Editions} from './rework'
@@ -138,6 +140,7 @@ function App(){
  const input=useRef(), main=useRef(), epoch=useRef(0), busyPoll=useRef(false), approval=useRef()
  const [managed,setManaged]=use('lead'),[globalMode,setGlobal]=use(false)
  const [agentDrafts,holdAgents]=use({}),[docDrafts,holdDocs]=use({})
+ const [promptEdits,keepPrompt]=use({}),[navigation,reopen]=use(0)
  const data=demo?sample:live,roles=catalogFor(builtin,data?.customAgents)
  const ids=Object.keys(roles),currentPath=live?.path||'',global=!currentPath||globalMode
  const visible=ids.filter(id=>builtinIds.includes(id)||data?.agents?.[id])
@@ -164,7 +167,7 @@ function App(){
      return next
    })
  }
- const unsaved=Object.keys(planDrafts).length>0||Object.values(agentDrafts).some(group=>Object.keys(group).length)||Object.values(docDrafts).some(Boolean)
+ const unsaved=Object.values(promptEdits).some(Boolean)||Object.keys(planDrafts).length>0||Object.values(agentDrafts).some(group=>Object.keys(group).length)||Object.values(docDrafts).some(Boolean)
  effect(()=>{
    if(!unsaved)return
    const protect=e=>{e.preventDefault();e.returnValue=''}
@@ -212,6 +215,21 @@ function App(){
  const settingsFor=(group,audio,key=inputKey)=>JSON.stringify([key,group,audio])
  const settingsKey=settingsFor(planning?'plan':team,includeAudio)
  const producer=useProducerDraft(demo?null:live?.path)
+ const libraryOpen=['library','favorites','prompts','saveGoal'].includes(modal)
+ const inventory=useLibrarySkills(data,!demo&&(libraryOpen||page==='producer'))
+ function manageSkill(k,query){
+   setManaged(visible.includes(k)?k:'lead');setGlobal(false);go('agents',query)
+ }
+ effect(()=>{
+   if(!live||demo||modal)return
+   const search=e=>{
+     if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.isComposing&&e.key.toLowerCase()==='k'&&!document.querySelector('[role="dialog"],dialog[open]')){
+       e.preventDefault();toggle(false);show('library')
+     }
+   }
+   window.addEventListener('keydown',search)
+   return ()=>window.removeEventListener('keydown',search)
+ },[!!live,demo,modal])
  function prepareTask({route:target,prompt,criteria}){
    const isPlan=target==='plan'
    const key=taskKey(isPlan?'lead':target,isPlan?'plan':'')
@@ -275,6 +293,7 @@ function App(){
    requestAnimationFrame(()=>input.current?.focus())
  }
  function go(p,newID=null,fresh=false,intent=''){
+  if(libraryOpen&&['agents','workflows','producer'].includes(p))reopen(n=>n+1)
   if(ids.includes(p)&&!demo){
     const key=JSON.stringify([currentPath,p])
     const target=newID||tasks.find(t=>t.role===p&&t.awaitingReply)?.id||tasks.find(t=>t.role===p&&busy(t)&&(!t.parent||t.dispatched))?.id||(p==='lead'&&!fresh&&data.pendingPlans?.[0]?.id)
@@ -451,6 +470,7 @@ function App(){
      {page!=='home'&&todoCount(data)>0&&<button className="desk-back" onClick={()=>go('home')}>待办 {todoCount(data)}</button>}
    </div>}
    <div className="tools">{demo?<button className="primary" onClick={()=>simulate(false)}>退出示例</button>:<>
+    <SearchButton open={()=>show('library')} mac={data.platform==='darwin'}/>
     {ids.includes(page)&&!archived&&<button className="icon" title={'编辑当前 Agent'} onClick={()=>manage(role)}><Settings2/></button>}
     <button className="connection" title={data.unity.detail} onClick={openProject}><i className={data.unity.matched?'green':''}/>Unity CLI {data.unity.matched?'已连接':data.unity.online&&!data.path&&data.unity.count?data.unity.count+' 个编辑器':data.unity.online?'待匹配':'未连接'}</button>
     <button className="icon" disabled={spinning} title="刷新连接和 Git 状态" onClick={refresh}><RefreshCw className={spinning?'spin':''}/></button></>}
@@ -473,11 +493,11 @@ function App(){
     </details></>}
    {page==='projects'?<Projects key={currentPath} data={data} openProject={openProject} update={setProject} go={go} manage={manage} hasDraft={!!docDraft}/>
    :page==='memory'?<MemoryPage key={JSON.stringify([currentPath,id])} {...{data,roles,go,openProject,Sheet}} source={id} sync={syncMemory}/>
-   :page==='workflows'?<Workflows key={currentPath} {...{data,Icon,go,openProject}}/>
-   :page==='producer'?producer.waiting||<Producer key={currentPath} {...producer} {...{data,go,Icon}} prepare={prepareTask}/>
+   :page==='workflows'?<Workflows key={JSON.stringify([currentPath,navigation])} initial={id} {...{data,Icon,go,openProject}}/>
+   :page==='producer'?producer.waiting||<Producer key={JSON.stringify([currentPath,navigation])} {...producer} {...{data,go,Icon,inventory,roles,manageSkill}} library={show} prepare={prepareTask}/>
    :page==='knowledge'||page==='rules'||page==='inbox'?<>
     {page==='inbox'?<InboxPage initialId={id} path={currentPath} key={currentPath} Sheet={Sheet} go={go} dirty={!!docDraft} apply={applyDocs} count={countInbox}/>:<Knowledge path={currentPath} projectName={shortName(currentPath)} kind={page} summary={data.context} openProject={openProject} Sheet={Sheet} draft={docDraft} setDraft={setDocDraft} onSaved={applyDocs}/>}
-   </>:page==='agents'?<Agents key={JSON.stringify([currentPath,bucket,visible])} items={data.customAgents||[]} applyRoster={applyRoster} path={currentPath} projectName={shortName(currentPath)} global={global} setGlobal={setGlobal}
+   </>:page==='agents'?<Agents key={JSON.stringify([currentPath,bucket,visible,navigation])} skillQuery={id} items={data.customAgents||[]} applyRoster={applyRoster} path={currentPath} projectName={shortName(currentPath)} global={global} setGlobal={setGlobal}
     role={editing} allRoles={roster} Icon={Icon} Sheet={Sheet} selectRole={setManaged} meta={global?data.templates:data.agents} apply={applyAgents} drafts={drafts} setDrafts={setDrafts} goRole={()=>go('create',editing)} online={data.unity.matched} openProject={openProject}/>:page==='home'?<>
     {warning&&<div className="notice am-risk parallel-warning" role="status"><TriangleAlert/>
       <span>文件冲突提醒 · {roles[warning.role][0]}和{roles[warning.conflicts[0].role][0]} Agent 可能同时修改 {warning.conflicts[0].path}</span>
@@ -493,6 +513,8 @@ function App(){
       <button className="card" onClick={()=>go('create','plan')}><Network/>主控拆解</button>
       {pins.map(k=><button className="card desk-mobile-pin" key={k} onClick={()=>go('create',k)}><Icon role={k} size={17}/>{roles[k][0]} Agent<ArrowUpRight/></button>)}
       <button className="card" onClick={()=>show('directory')}><UsersRound/>更多角色</button>
+      <button className="card" onClick={()=>show('favorites')}><Star/>我的收藏</button>
+      <button className="card" onClick={()=>show('prompts')}><LibraryBig/>{promptEdits[currentPath]?'继续编辑提示词':'提示词库'}</button>
       <button className="card" onClick={()=>show('sound')}><AudioLines/>本机合成</button>
       {currentPath&&<button className="card" onClick={()=>go('workflows')}><Layers/>从模板开始</button>}
     </div>
@@ -536,6 +558,9 @@ function App(){
    </>}
   </div></main>
  </div>
+ {libraryOpen&&<Library key={currentPath} path={currentPath} project={projectName(project)} initial={modal}
+   resume={promptEdits[currentPath]} keepEdit={edit=>keepPrompt(prev=>({...prev,[currentPath]:edit}))}
+   roles={Object.fromEntries(visible.map(k=>[k,roles[k]]))} {...{go,producer,inventory,manageSkill}} close={()=>show('')}/>}
  {modal==='directory'&&<Sheet title="全部角色" onClose={()=>show('')}><Directory {...{data,roles,visible,pins,Icon,go,manage}} save={savePins}/></Sheet>}
  {modal==='setup'&&<TaskSetup prompt={draft} data={data} role={role} planning={planning} following={!!followId} team={team} includeAudio={includeAudio} options={runOptions}
   close={()=>show('')} Sheet={Sheet} apply={value=>{if(value.visual)allow(false);setOptions(value);show('')}}/>}

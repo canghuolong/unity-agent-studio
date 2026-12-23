@@ -27,12 +27,35 @@ export const scenes=[
 // Within a single request, symptoms describe the work. The feature name may
 // only identify where it happens (e.g. "施法时掉帧"). Keep the UI order intact.
 const diagnostics=['regression','performance','resources'].map(id=>scenes.find(s=>s.id===id))
-const excluded=/^(?:请|先|暂时|这次|本次|暂)*(?:不(?:要|需要|做|改|制作|是|修复|考虑|用|动|联调)|无需|别)/
-function analyzeGoal(text){
+export function goalClauses(text){
   // Exclude a whole instruction before splitting its list of objects.
   // “并且别调整技能和 UI 动效” excludes both items.
-  const clauses=text.normalize('NFKC').split(/[,。;!?\n]|而是|同时|还要|并且?/)
-    .map(c=>c.trim()).filter(c=>c&&!excluded.test(c))
+  const positive=[],negative=[]
+  for(const part of text.normalize('NFKC').split(/[,。;!?\n]|而是|同时|还要|并且?/)){
+    const clause=part.trim()
+    if(!clause)continue
+    if(/^(?:请|先|暂时|这次|本次|暂)*别|(?:不做|不改|不用|不要|不动|不需要|不使用|除外)$/.test(clause)){
+      negative.push(clause)
+      continue
+    }
+    const start=clause.search(/不(?:要|需要|做|改|制作|是|修复|考虑|用|使用|动|联调)|无需|排除|忽略|禁止/)
+    if(start<0)positive.push(clause)
+    else{
+      const prefix=clause.slice(0,start).trim()
+      if(!/^(?:请|先|暂时|这次|本次|暂)*$/.test(prefix))positive.push(prefix)
+      negative.push(clause.slice(start))
+    }
+  }
+  return {positive,negative}
+}
+
+export function excludesRole(role,negative){
+  return role==='audio'&&/音效|声音|音频/.test(negative)||
+    role==='art'&&/美术|特效|视觉/.test(negative)||
+    role==='code'&&/写代码|程序开发|编程/.test(negative)
+}
+
+function analyzeGoal(clauses){
   const matches=new Set()
   for(const clause of clauses){
     for(const part of clause.split(/和|与|以及|、/)){
@@ -56,7 +79,8 @@ export function recommend({goal='',mode='auto',scene,specialty,tuning},attached)
   const request=[text,card?.text].filter(Boolean).join(' ')
   const error=card?.error||(!request?'请描述想制作或改进的内容。':request.length>5000?'目标和参数合计不能超过 5000 字。':'')
   const selected=scenes.find(s=>s.id===scene)
-  const {intent,matches}=analyzeGoal(text)
+  const {positive,negative}=goalClauses(text)
+  const {intent,matches}=analyzeGoal(positive)
   const combined=!selected&&matches.length>1
   const match=selected||matches[0]
   const example=combined?null:gameWorkflows.find(w=>w.id===match?.id)
@@ -83,17 +107,19 @@ export function recommend({goal='',mode='auto',scene,specialty,tuning},attached)
         match||direction?'由「'+person.name+'」处理本次需求，核对交付和验证依据。':'没有明确匹配，建议先核对技术约束，也可指定其他方向。'}
   }
   const fits=request.length<=300&&!/[\x00-\x1f\x7f\u2028\u2029]/.test(request)
-  if(active==='standard'&&example&&attached&&fits){
+  const conflict=example?.tasks.some(t=>excludesRole(t.role,negative.join('，')))
+  if(active==='standard'&&example&&attached&&fits&&!conflict){
     return {...base,route:'workflow',workflow:example,prompt:request,calls:example.tasks.length+1,
       reason:'匹配「'+example.name+'」模板，直接生成可编辑的待审核清单。'}
   }
   const full=active==='full'
   const reason=full?'由主控按目标拆解，覆盖交付、整合和验证。':
     combined?'涉及「'+matches.map(s=>s.label).join('」「')+'」，建议主控拆解。也可以手动指定一个场景。':
+    conflict?'模板包含你已排除的工作，建议由主控按本次范围拆解。':
     !example?'未匹配固定流程，由主控按需选择成员。':
     !attached?'独立空间不能套用项目模板，建议主控先拆解。':
     '模板只接收 300 字内的单行目标，改用主控拆解以保留原文。'
-  const prompt=[request,example?'参考场景 · '+example.name:'',
+  const prompt=[request,conflict?'遵守上述排除要求，不安排对应工作。':example?'参考场景 · '+example.name:'',
     full?'先明确需求边界、分工、依赖和验收标准，规划实现、整合、回归验证及回退方式。':
       '按需求选择必要角色，一般安排 2 至 4 人，给出交付物、依赖和关键验收条件。'].filter(Boolean).join('\n')
   return {...base,route:'plan',reason,prompt,criteria:card?.criteria||[
