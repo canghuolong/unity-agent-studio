@@ -75,17 +75,21 @@ export function createVersions(db,detail){
         return {...keep,action:'keep',sourceParent:child.parent}
       }
       const keys=['role','action','sourceId','feedback','access']
-      if(role==='audio')keys.push('renderAudio','clipIndex')
+      if(role==='audio')keys.push('renderAudio','clipIndex','refineOnly')
       if(!only(input,keys)||!validText(input.feedback))throw Error(nameOf(role)+'需要 1 至 1600 字的修改意见或复验要求')
       const history=conversationHistory(child.id,role,detail,!!p.path&&profiles[role]?.access==='isolated')
       const feedback=input.feedback.trim(),clip=input.clipIndex
       if(clip!==undefined&&(!Number.isSafeInteger(clip)||clip<0||!child.audio?.[clip]))throw Error('所选音效版本不存在')
+      const refine=input.refineOnly
+      if(refine!==undefined&&(typeof refine!=='boolean'||(refine&&(!input.renderAudio||clip===undefined||input.action!=='revise'))))
+        throw Error('请为音效修改选定一个原始 WAV 并启用合成')
       const prompt=[task,clip===undefined?'':'以音效 '+String.fromCharCode(65+clip)+'（'+child.audio[clip].name+'，'+role+'.wav.'+(clip+1)+'）为基础。',
+        refine?'只精修所选原 WAV。原任务中的合成方式改为调用 studio_refine_sfx，直接交付精修附件。':'',
         (input.action==='retest'?'复验要求':'本轮修改意见')+'　'+feedback].filter(Boolean).join('\n')
       workers.set(role,{history,previous:{row:source,child},prompt})
       const deps=input.action==='retest'?[...new Set([...dependsOn,...changes.filter(r=>r!==role)])]:[...dependsOn]
       return {role,task,criterion,dependsOn:deps,action:input.action,access:input.access,feedback,
-        ...(clip!==undefined&&{clipIndex:clip}),...(role==='audio'&&{renderAudio:input.renderAudio})}
+        ...(clip!==undefined&&{clipIndex:clip}),...(refine&&{refineOnly:true}),...(role==='audio'&&{renderAudio:input.renderAudio})}
     })
     if(!workers.size&&!rows.some((r,i)=>r.id!==original[i].id))throw Error('请选择历史交付，或至少选择一个角色返工或复验')
     // Retained rows are finished inputs and need no new capability grants.

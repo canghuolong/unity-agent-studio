@@ -42,3 +42,9 @@
   .rv-heading .option{padding:5px 8px}
   .rv-visual iframe{height:calc(70cqw + 208px)}
 }
+
+.rv-sounds .sfx-source{border-color:var(--purple)}
+.rw-version .rv-sounds .sfx-track:only-of-type,.rw-version .rv-sounds:has(.sfx-source) .sfx-track{grid-column:1/-1}
+.rv-take{flex-wrap:wrap;gap:5px}
+.rv-take .sfx-origin{display:inline-block;margin-left:7px;padding:2px 6px;border-radius:5px;font-size:12px;font-weight:500;color:var(--purple);background:color-mix(in srgb,var(--purple) 10%,transparent)}
+.sfx-proof{display:block;margin-top:7px;overflow-wrap:anywhere}

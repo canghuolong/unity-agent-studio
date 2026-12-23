@@ -13,9 +13,13 @@ const grant=data=>({
   revisions:Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision]))
 })
 
-function Comparison({path,items,current,go}){
+function Comparison({path,items,current,go,sourceTask}){
   const list=items.filter(i=>i.status==='done')
-  const [pair,pick]=useState(()=>[list.filter(t=>t.id!==current).at(-1)?.id,current])
+  const [pair,pick]=useState(()=>{
+    const others=list.filter(t=>t.id!==current)
+    const original=sourceTask&&others.findLast(t=>t.tasks.some(r=>r.role==='audio'&&r.id===sourceTask))
+    return [original?.id||others.at(-1)?.id,current]
+  })
   const [details,put]=useState([]),[error,fail]=useState('')
   useEffect(()=>{
     if(!pair[0])return
@@ -39,7 +43,7 @@ function Comparison({path,items,current,go}){
         </div>
         {!task&&!error&&<small>正在读取交付…</small>}
         {task&&<>
-          <ReviewMedia task={task} key={task.id}/>
+          <ReviewMedia task={task} key={task.id} compareWith={other?.audio}/>
           {record.tasks.map(row=>{
             const same=other?.dispatch.tasks.some(r=>r.id===row.id)
             return <div key={row.role} className="rw-summary">
@@ -79,9 +83,10 @@ function ReworkForm({task,data,history,go,draft}){
     if(busy||stale||(!selected.length&&!recombine))return
     lock(true);fail('')
     try{
-      const tasks=rows.map(({role,sourceId,action,feedback,access,renderAudio,clipIndex})=>({
+      const tasks=rows.map(({role,sourceId,action,feedback,access,renderAudio,clipIndex,refineOnly})=>({
         role,sourceId,action,...(action!=='keep'&&{feedback,access,...(role==='audio'&&{renderAudio,
-          ...(clipIndex!==''&&{clipIndex:Number(clipIndex)})})})
+          ...(clipIndex!==''&&{clipIndex:Number(clipIndex)}),
+          ...(refineOnly&&{refineOnly:true})})})
       }))
       const {id}=await rpc('dispatch.rework',{...approved,path:task.path,id:task.id,version:task.dispatch.version,approved:true,tasks,useMemory})
       go('lead',id)
@@ -97,13 +102,13 @@ function ReworkForm({task,data,history,go,draft}){
         <div className="rw-line">
           <strong>{title} Agent</strong>
           <select className="wf-select" aria-label={title+'处理方式'} value={r.action}
-            onChange={e=>patch(role,{action:e.target.value})}>
+            onChange={e=>patch(role,{action:e.target.value,refineOnly:false})}>
             <option value="keep" disabled={!selectedSource}>保留交付</option>
             <option value="revise" disabled={!data.agents[role]}>要求修改</option>
             <option value="retest" disabled={!data.agents[role]}>修改后复验</option>
           </select>
           {(sources.length>1||sources.length===1&&sources[0][0]!==row.id)&&<select className="wf-select" aria-label={title+'交付来源'} value={r.sourceId}
-            onChange={e=>patch(role,{sourceId:e.target.value,clipIndex:''})}>
+            onChange={e=>patch(role,{sourceId:e.target.value,clipIndex:'',refineOnly:false})}>
             {!sources.some(([id])=>id===row.id)&&<option value={row.id}>本轮未交付</option>}
             {sources.map(([id,v])=><option key={id} value={id}>第 {v.edition} 版 · {id.slice(0,6)}</option>)}
           </select>}
@@ -115,11 +120,16 @@ function ReworkForm({task,data,history,go,draft}){
         {!data.agents[role]&&<p className="warning">已归档。返工或复验前请先在 Agent 管理中恢复此角色。</p>}
         {r.action!=='keep'&&<>
           {role==='audio'&&<div className="rw-line">
-            <select className="wf-select" aria-label="基于音效版本" value={r.clipIndex} onChange={e=>patch(role,{clipIndex:e.target.value})}>
+            <select className="wf-select" aria-label="基于音效版本" value={r.clipIndex} onChange={e=>patch(role,{clipIndex:e.target.value,refineOnly:false})}>
               <option value="">参考全部音效</option>
               {Array.from({length:selectedSource?.[1].clipCount||0},(_,n)=><option value={n} key={n}>基于音效 {String.fromCharCode(n+65)}</option>)}
             </select>
-            <label className="dp-share"><input type="checkbox" checked={r.renderAudio} onChange={e=>patch(role,{renderAudio:e.target.checked})}/>合成 WAV</label>
+            <label className="dp-share"><input type="checkbox" checked={r.renderAudio} onChange={e=>patch(role,{renderAudio:e.target.checked,refineOnly:false})}/>合成 WAV</label>
+            {r.action==='revise'&&r.renderAudio&&r.clipIndex!==''&&<>
+              <label className="dp-share"><input type="checkbox" checked={!!r.refineOnly}
+                onChange={e=>patch(role,{refineOnly:e.target.checked})}/>只精修所选 WAV</label>
+              {r.refineOnly&&<small>保留原时长，按指定时间调整尾音增益或泛音。原件保留供对比。</small>}
+            </>}
           </div>}
           <textarea rows={2} aria-label={title+(r.action==='retest'?'复验要求':'修改意见')} value={r.feedback} maxLength={1600}
             placeholder={r.action==='retest'?'修改完成后，需要验证什么？':'请说明保留什么、修改什么，以及如何判断完成。'}
@@ -154,7 +164,8 @@ export function Editions({task,data,go,Sheet,draft}){
     <button className="outline" onClick={()=>show('定向返工')}><RotateCcw/>定向返工</button>
     {open&&<Sheet title={open} onClose={close}>
       {error?<p role="alert" className="warning">{error}</p>:!history?<p>正在核对版本…</p>:
-       open==='版本对比'?<Comparison path={task.path} items={history.items} current={task.id} go={go}/>:
+       open==='版本对比'?<Comparison path={task.path} items={history.items} current={task.id} go={go}
+          sourceTask={task.audio?.find(c=>c.refinement?.sourceTaskId&&c.refinement.sourceTaskId!==task.audioSource)?.refinement.sourceTaskId}/>:
        <ReworkForm task={task} data={data} history={history} go={go} draft={draft}/>}
     </Sheet>}
   </div>

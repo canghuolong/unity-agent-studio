@@ -686,3 +686,26 @@ test('structured planning uses a host-owned turn schema without changing permiss
   assert.equal(turn.sandboxPolicy.type,'readOnly')
   assert.equal(turn.approvalPolicy,'never')
 })
+
+test('refine and attach tools remain local to the authorized thread, with no path inputs',async t=>{
+  const input={source:'audio.wav.2',startMs:144,toneHz:3840,toneDb10:-457,attackMs:16,decayMs:58,gainDb10:0}
+  const bytes={offset:0,sha256:'e'.repeat(64),base64:'AAAA'}
+  const edit={tool:'studio_refine_sfx',arguments:input}
+  const upload={tool:'studio_attach_wav',arguments:bytes}
+  const attempts=[{...edit,threadId:'wrong'},{...upload,turnId:'earlier'},
+    {...edit,arguments:{...input,toneHz:49000}},{...upload,arguments:{...bytes,path:'file.wav'}},
+    {...edit,arguments:{...input,startMs:-1}},{...upload,arguments:{...bytes,offset:-1}},edit,upload]
+  const replies=[]
+  const {run,sent}=fixture(t,{
+    turn:({output})=>attempts.forEach((m,i)=>output(call(520+i,m))),
+    toolReply({id,result,emit}){
+      replies.push([id,result.success])
+      if(replies.length===attempts.length)complete(emit)
+    }
+  })
+  await run({refineSound:async()=>({name:'edit.wav'}),attachWav:async()=>({name:'custom.wav'})})
+  const setup=sent.find(m=>m.method==='thread/start').params
+  assert.equal(setup.sandbox,'read-only')
+  assert.deepEqual(setup.dynamicTools.map(t=>t.name).sort(),['studio_attach_wav','studio_refine_sfx'])
+  assert.deepEqual(replies.sort((a,b)=>a[0]-b[0]).map(x=>x[1]),[false,false,false,false,false,false,true,true])
+})

@@ -31,7 +31,7 @@ function failure(error, phase = '模型执行') {
 }
 
 const abortError = () => new DOMException('任务已停止。', 'AbortError');
-import { renderTool, proposalTool, deliveryTool, validInput } from './studio-tools.mjs';
+import { renderTool, refineTool, attachWavTool, proposalTool, deliveryTool, validInput } from './studio-tools.mjs';
 const clientInfo = { name: 'unity_agent_studio', title: 'Unity Agent Studio', version: manifest.version };
 
 // Project selection and command construction belong to the host. Neither the
@@ -117,13 +117,15 @@ function skillRules(inventory, selected, existing, cwd) {
   return [...(existing || []), ...disabled];
 }
 
-function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writable, fullAccess = false, signal, onEvent, askUser, onSteer, outputSchema, probe = false, pipeline, renderSound, proposeKnowledge,
+function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writable, fullAccess = false, signal, onEvent, askUser, onSteer, outputSchema, probe = false, pipeline, renderSound, refineSound, attachWav, proposeKnowledge,
   model = '', effort = '', skills = [], mcp = [], instructions = '' }) {
   if (signal?.aborted) throw abortError();
   const hasPipeline = typeof pipeline === 'function';
   const tools = new Map();
   if (typeof readDelivery === 'function') tools.set(deliveryTool.name, [deliveryTool, readDelivery]);
   if (typeof renderSound === 'function') tools.set(renderTool.name, [renderTool, renderSound]);
+  if (typeof refineSound === 'function') tools.set(refineTool.name, [refineTool, refineSound]);
+  if (typeof attachWav === 'function') tools.set(attachWavTool.name, [attachWavTool, attachWav]);
   if (typeof proposeKnowledge === 'function') tools.set(proposalTool.name, [proposalTool, proposeKnowledge]);
   const dynamicTools = [...(askUser ? [askTool] : []), ...(hasPipeline ? pipelineTools : []), ...Array.from(tools.values(), ([tool]) => tool)];
   const env = codexEnvironment();
@@ -402,7 +404,7 @@ export async function checkCodex() {
 }
 
 export async function runCodex({ cwd, prompt, image, readDelivery, deliveryImages = [], writable = false, fullAccess = false, signal, onEvent = () => {},
-  model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge, askUser, onSteer, outputSchema }) {
+  model, effort, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema }) {
   if (!isAbsolute(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请选择有效的项目绝对路径。');
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('请输入任务内容。');
   if (typeof fullAccess !== 'boolean' || (fullAccess && writable !== true)) throw new Error('完全权限需要明确的可写任务授权。');
@@ -412,5 +414,5 @@ export async function runCodex({ cwd, prompt, image, readDelivery, deliveryImage
     deliveryImages.some(url => !readDelivery || writable || typeof url !== 'string' || url.length > 233000 ||
       !/^data:image\/(png|jpeg);base64,[\w+/]+={0,2}$/.test(url))) throw new Error('交付截图需要匹配只读任务。');
   return session({ cwd: resolve(cwd), prompt, image, readDelivery, deliveryImages, writable: writable === true, fullAccess, signal, onEvent,
-    model, effort, skills, mcp, instructions, pipeline, renderSound, proposeKnowledge, askUser, onSteer, outputSchema });
+    model, effort, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema });
 }

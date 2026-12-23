@@ -39,11 +39,15 @@ function EffectFrame({effect}){
   </>
 }
 
-export function ReviewMedia({task}){
+export function ReviewMedia({task,compareWith}){
   const [data,set]=useState(null),[attempt,retry]=useState(0)
   const [index,pick]=useState(0),[run,start]=useState(0)
   const {id,path}=task
   const clips=task.audio||[]
+  // Put the source take beside the edit without changing the A/B lettering.
+  const tracks=clips.map((clip,i)=>({i,isSource:!!compareWith?.some(other=>
+    other.refinement?.sourceSha256===clip.sha256&&other.refinement.sourceIndex===i)}))
+    .sort((a,b)=>Number(b.isSource)-Number(a.isSource))
   const effect=data?.effects?.[index]
   function stop(){
     start(0)
@@ -90,7 +94,8 @@ export function ReviewMedia({task}){
           </div>}
         </div>}
         {clips.length>0&&<div className="rv-sounds">
-          {clips.map((clip,i)=><SavedClip key={i} t={task} index={i} variant={String.fromCharCode(65+i)} sync={effect?replay:null}/>)}
+          {tracks.map(({i,isSource})=><SavedClip key={i} t={task} index={i} isSource={isSource}
+            variant={String.fromCharCode(65+i)} sync={effect?replay:null}/>)}
           {effect&&<small>点圆形播放键单独试听。点「联播」从头加载特效并播放所选 WAV。</small>}
         </div>}
       </div>

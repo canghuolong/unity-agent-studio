@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto'
 import {mkdtempSync,writeFileSync,unlinkSync,rmdirSync,lstatSync} from 'node:fs'
 import {join} from 'node:path'
 import {presets,renderTool,validInput} from './studio-tools.mjs'
+import {refineWav,wavReceiver} from './wav.mjs'
 
 const rate=48000, tau=Math.PI*2
 const tone=(phase)=>Math.sin(tau*phase)
@@ -133,6 +134,78 @@ export function temporarySounds(scratch){
   }
 }
 
+// Only the audio task receives these closures. Sources are resolved from the
+// authorized rework or the current turn, never from agent-provided task IDs.
+export function audioTurn({task,previous,bank,clipIndex,refineOnly,active,temporary,persist}){
+  const receive=wavReceiver()
+  let pendingUpload=false,pendingEdit=false
+  const references=new Map()
+  if(previous?.role==='audio'&&previous.status==='done'&&previous.id===task.previousId&&previous.path===task.path){
+    previous.audio?.forEach((item,i)=>{
+      if(clipIndex===undefined||clipIndex===i)references.set('audio.wav.'+(i+1),i)
+    })
+  }
+  if(refineOnly&&(!Number.isInteger(clipIndex)||references.size!==1))throw Error('缺少可核对的精修原件')
+  function check(){
+    if(!active())throw Error('任务已结束')
+    if(task.audio?.length>=4)throw Error('最多生成 4 个音效')
+  }
+  function publish(clip){
+    const temp=temporary?.provide(clip)
+    const result=bank.attach(task,clip,persist)
+    if(temp)result.temporaryPath=temp
+    return result
+  }
+  const tools={
+    refineSound:async spec=>{
+      check()
+      pendingEdit=true
+      let owner=previous,index=references.get(spec?.source)
+      if(index===undefined&&!refineOnly&&/^current\.wav\.[1-4]$/.test(spec?.source)){
+        owner=task
+        index=Number(spec.source.at(-1))-1
+      }
+      if(index===undefined)throw Error('仅可精修本轮已授权的音效')
+      const original=bank.get(owner,index)
+      const ack=publish(refineWav(spec,original,owner.id,index))
+      pendingEdit=false
+      return ack
+    }
+  }
+  if(!refineOnly){
+    tools.renderSound=async spec=>{check();return publish(synth(spec))}
+    tools.attachWav=async input=>{
+      check()
+      pendingUpload=true
+      const {clip,nextOffset}=receive(input)
+      if(!clip)return {nextOffset}
+      const ack=publish(clip)
+      pendingUpload=false
+      return {...ack,nextOffset}
+    }
+  }
+  const sources=Array.from(references,([id,index])=>{
+    const c=previous.audio[index]
+    return id+'（'+c.name+'，'+c.spec.durationMs+' ms）'
+  })
+  const instructions=[
+    refineOnly?'本轮只精修指定原 WAV。旧任务中要求调用 studio_render_sfx 的方式已被本轮替代，必须改用 studio_refine_sfx，原版由工作台保留，不能重新生成预设替代。':
+      '本轮使用 studio_render_sfx 合成新音效，或用 studio_refine_sfx 精修原 WAV。合成预设 click、confirm、coin、magic、jump、hit、whoosh、explosion、step、alert。返回的 current.wav.N 也可作为本轮精修来源。自制的标准 PCM 文件可用 studio_attach_wav 按字节提交，未完成分段不算交付。',
+    sources.length?'可用原 WAV 来源 '+sources.join('、')+'。用对应的 audio.wav.N 作为 source。':'',
+    '精修参数 startMs 之前原样保留，toneDb10 和 gainDb10 单位为 0.1 dB，例如 -450 表示 -45 dBFS，gainDb10=0 保持底音不变。attackMs 必须小于剩余时长。精修工具直接对原始采样处理、测量、保存并返回文件名和 SHA-256。无需手抄音频数据或自行写文件。',
+    '本轮须交付 1 至 4 份真实 WAV。只有工具返回文件名的 WAV 才会进入附件和版本对比，不得用内存试听、脚本、路径或文字替代。合成和精修均不向项目写入。请说明实际附件名与测量结果，听感留给用户验收。'
+  ].filter(Boolean).join('\n')
+  // A successful preview render must not mask a failed final edit or upload.
+  function verify(){
+    if(pendingUpload||pendingEdit)throw Error('WAV 精修或附件提交未完成，请核对文件和参数后重试。')
+    if(!task.audio?.length)throw Error('未收到实际 WAV，请重试或使用本机音效合成。')
+    if(refineOnly&&!task.audio.every(c=>c.refinement?.sourceSha256===previous.audio[clipIndex].sha256))
+      throw Error('未取得基于指定 WAV 的精修附件')
+    for(let i=0;i<task.audio.length;i++)bank.get(task,i)
+  }
+  return {tools,instructions,verify}
+}
+
 // Binary payloads stay out of task polling and agent prompts.
 export function soundBank(db){
   db.exec('CREATE TABLE IF NOT EXISTS sounds(task TEXT NOT NULL, idx INTEGER NOT NULL, wav BLOB NOT NULL, PRIMARY KEY(task,idx))')
@@ -143,13 +216,23 @@ export function soundBank(db){
       const {meta,wav}=synth(spec)
       return {...meta,base64:wav.toString('base64')}
     },
-    attach(t,clip){
-      t.audio??=[]
-      if(t.audio.length>=4)throw Error('每项任务最多生成 4 个音效')
-      insert.run(t.id,t.audio.length,clip.wav)
-      t.audio.push(clip.meta)
-      const {name,sha256,bytes,rate,peakDb,spec}=clip.meta
-      return {name,sha256,bytes,rate,peakDb,spec}
+    attach(t,clip,persist){
+      const idx=t.audio?.length||0
+      if(idx>=4)throw Error('每项任务最多生成 4 个音效')
+      const {peaks,label,...result}=clip.meta
+      db.exec('SAVEPOINT attach_sound')
+      try{
+        insert.run(t.id,idx,clip.wav)
+        t.audio??=[]
+        t.audio.push(clip.meta)
+        persist?.(result)
+        db.exec('RELEASE attach_sound')
+      }catch(error){
+        if(t.audio)t.audio.length=idx
+        db.exec('ROLLBACK TO attach_sound; RELEASE attach_sound')
+        throw error
+      }
+      return {...result,id:'current.wav.'+(idx+1)}
     },
     get(t,index){
       const meta=Number.isSafeInteger(index)&&t.audio?.[index]

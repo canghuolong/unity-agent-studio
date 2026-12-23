@@ -29,7 +29,8 @@ function initial(t,{material,participants=[t.role],criteria=[],verifyEntries,com
   const {tracked,skipped}=trackFiles(t.path,files)
   const unpaired=tracked.filter(f=>f.mate&&(f.hash==='deleted')!==(f.mateHash==='deleted')).map(f=>f.path)
   const automated={resultChars:t.result.length,skipped,commands,unity,unpaired,
-    sounds:(t.audio||[]).map(({name,bytes,sha256,rate,peakDb,rmsDb,spec})=>({name,bytes,sha256,rate,peakDb,rmsDb,spec}))}
+    sounds:(t.audio||[]).map(({name,bytes,sha256,rate,peakDb,rmsDb,spec,refinement})=>
+      ({name,bytes,sha256,rate,peakDb,rmsDb,spec,...(refinement&&{refinement})}))}
   return {version:0,verdict:'pending',legacy,criteria:checklist,knowledge,tracked,
     ...(material&&{rulesHash:digest(material.rules),revision:material.revision}),
     automated,history:[],files:[],items:[]}
@@ -116,7 +117,12 @@ function report(t,r) {
   if(commands)lines.push('- 本地命令 '+commands.total+' 次，失败或无成功退出码 '+commands.failed+' 次。命令退出码不能单独证明测试通过。')
   if(unity)lines.push('- Unity '+unity.version+' · 最近查询的错误 '+(unity.errors??'未知')+'，警告 '+(unity.warnings??'未知'))
   if(t.audioSource)lines.push('- 音效来源任务 '+t.audioSource)
-  for(const f of sounds)lines.push('- '+f.name+' · '+f.rate+' Hz · '+f.spec.durationMs+' ms · '+f.peakDb+' dBFS · '+f.sha256)
+  for(const f of sounds){
+    lines.push('- '+f.name+' · '+f.rate+' Hz · '+f.spec.durationMs+' ms · '+f.peakDb+' dBFS · '+f.sha256)
+    const edit=f.refinement
+    if(edit)lines.push('  - 精修来源 '+edit.sourceName+' · 原件 SHA-256 '+edit.sourceSha256+
+      ' · 前 '+edit.preservedSamples+' 个采样保留 · RMS 变化 '+edit.rmsDeltaDb+' dB')
+  }
   for(const f of r.tracked)lines.push('- '+f.path+' · '+f.hash)
   if(r.automated.unpaired?.length)lines.push('- 资源与 .meta 不成对 '+r.automated.unpaired.join('、'))
   if(skipped)lines.push('- 未跟踪的文件 '+skipped+' 个')
