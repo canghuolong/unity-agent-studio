@@ -1,20 +1,7 @@
 import {randomUUID} from 'node:crypto'
 import {checkedTasks,workerIds} from './dispatch.mjs'
+import {gameWorkflows} from './game-workflows.mjs'
 
-const step=(role,task,criterion,dependsOn=[])=>({role,task,criterion,dependsOn})
-const examples=[
-  {id:'pickup',revision:1,name:'拾取反馈制作与联调',tasks:[
-    step('art','为「{{目标}}」制作可直接预览的拾取特效，附可运行源码和触发说明。','可预览，特效可重复触发'),
-    step('audio','为「{{目标}}」制作可试听的两个原创 WAV 变体，说明时长与差异。','两份 WAV 可解码并能试听'),
-    step('code','根据美术与音效交付，为「{{目标}}」给出完整的 Unity 触发代码和接入步骤。','代码说明特效与音效的触发点',['art','audio']),
-    step('test','核对「{{目标}}」的特效、声音和接入逻辑，明确实测证据和待确认项。','覆盖重复拾取和资源缺失行为',['art','audio','code'])
-  ]},
-  {id:'regression',revision:1,name:'缺陷修复与回归',tasks:[
-    step('code','复现并定位「{{目标}}」，按本次权限给出最小修复或可审阅补丁。','可复现，能说明修复依据'),
-    step('test','按修复内容验证「{{目标}}」，记录边界用例、结果和未验证项。','列出回归证据和剩余风险',['code']),
-    step('review','审查「{{目标}}」的修复，检查兼容性、资源引用及回滚方式。','每项发现均能定位或明确说明未验证',['code'])
-  ]}
-]
 const valid=(s,n)=>typeof s==='string'&&s.trim()&&s.length<=n&&!/[\x00-\x1f\x7f]/.test(s)
 const stale='模板已更新或不存在，请刷新列表'
 export function createWorkflows(db){
@@ -27,7 +14,7 @@ export function createWorkflows(db){
     const {path,id,revision}=p
     if(!path)throw Error('请先连接项目，再使用工作流模板')
     const items=list.all(path).map(({body,...record})=>({...record,tasks:JSON.parse(body)}))
-    if(action==='workflow.list')return {items,examples:structuredClone(examples)}
+    if(action==='workflow.list')return {items,examples:structuredClone(gameWorkflows)}
     const selected=items.find(x=>x.id===id)
     const available=workerIds(agents)
     if(action==='workflow.save'){
@@ -53,13 +40,13 @@ export function createWorkflows(db){
       if(!selected||selected.revision!==revision||!remove.run(path,id,revision).changes)throw Error(stale)
       return {id}
     }
-    const source=selected||examples.find(x=>x.id===id)
+    const source=selected||gameWorkflows.find(x=>x.id===id)
     if(!source||source.revision!==revision)throw Error(stale)
     if(!valid(p.prompt,300)||Object.keys(p).some(k=>!['path','id','revision','prompt'].includes(k)))throw Error('请输入 1 至 300 字的单行本次目标，套用后再审核权限')
     const prompt=p.prompt.trim()
     const replace=value=>value.replaceAll('{{目标}}',()=>prompt)
     const steps=source.tasks.map(r=>({...r,task:r.task.includes('{{目标}}')?replace(r.task):'本次目标 · '+prompt+'\n'+r.task,criterion:replace(r.criterion)}))
-    return {prompt,dispatch:{workflow:{id,revision,name:source.name},phase:'review',version:1,criteria:[],
+    return {prompt,dispatch:{workflow:{id,revision,name:source.name,builtin:!selected},phase:'review',version:1,criteria:[],
       summary:'来自「'+source.name+'」 · 请逐项核对本次目标、前置任务与权限。',tasks:checkedTasks(steps,undefined,available)}}
   }
 }

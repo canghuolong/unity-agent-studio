@@ -11,7 +11,7 @@ const sections=[
   ['knowledge','项目资料',BookOpen,[['knowledge','项目知识库',BookOpen],['inbox','待审核',CheckCheck],['memory','项目记忆',BrainCircuit],['rules','开发规范',ScrollText]]],
   ['agents','设置',SlidersHorizontal,[['agents','Agent 管理',SlidersHorizontal],['workflows','工作流模板',Network],['projects','项目管理',Folders]]]
 ]
-const groupFor=page=>sections.find(([key,,,pages])=>key===page||pages.some(([p])=>p===page))||sections[page==='create'?0:1]
+const groupFor=page=>sections.find(([key,,,pages])=>key===page||pages.some(([p])=>p===page))||sections[['create','producer'].includes(page)?0:1]
 const kinds={reply:['待回复','去回复',MessageCircleQuestion],plan:['待审核','审核清单',ClipboardList],review:['待验收','去验收',CheckCheck]}
 export const todoCount=data=>Object.values(data.desk?.counts||{}).reduce((n,x)=>n+x,0)
 

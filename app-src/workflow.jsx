@@ -98,7 +98,9 @@ export function TaskSetup({prompt,data,role,planning,following,team,includeAudio
         <small>候选留在本机，只有你审核批准后才会写入知识库。</small></>}
       </>:<p>独立目录不加载项目资料。</p>}
       {err&&<p role="alert" className="warning">{err}</p>}
-      <div className="right"><button onClick={close}>取消</button>
+      <div className="right">
+        {!following&&Object.keys(options).length>0&&<button className="link" onClick={()=>{set({});invalidImage('')}} disabled={reading}>重置本次设置</button>}
+        <button onClick={close}>取消</button>
         <button className="primary" disabled={invalid||reading||(attached&&!doc)||(paired&&!canPair)}
           onClick={()=>apply({lines:criteria.join('\n'),criteria,...(value.visual&&{visual:value.visual,independent:paired}),...(attached&&{
             contextToken:doc.token,contextRevision:doc.revision,useMemory:paired?false:value.useMemory,

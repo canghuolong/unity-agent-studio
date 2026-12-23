@@ -1,0 +1,82 @@
+import {gameWorkflows} from '../plugins/unity-agent-studio/lib/game-workflows.mjs'
+import {specialties,matchSpecialties} from './specialties.mjs'
+import {tuningSpec} from './tuning.mjs'
+
+// Local hints only. Scene ids refer to reviewed templates, never to tool grants.
+export const modes=[
+  ['auto','自动推荐','根据目标推荐合适的分工，可随时改选。'],
+  ['quick','快速','选一个专业方向，交给一位 Agent 处理。'],
+  ['standard','标准','优先使用场景模板，按依赖组织成员。'],
+  ['full','完整','主控先规划交付、整合与验证，再由你审核。']
+]
+export const scenes=[
+  ['combat','打击感','combat',/打击感|战斗手感|命中停顿|受击硬直|近战反馈|攻击.{0,6}(太轻|反馈|手感)/],
+  ['skill','技能制作','combat',/技能|大招|施法/],
+  ['motion','UI 动效','motion',/动效|界面动画|弹窗|ui\s*动画/i],
+  ['pickup','拾取反馈','vfx',/拾取|收集反馈/],
+  ['balance','数值平衡','balance',/数值平衡|数值设计|经济系统|成长曲线|产消|掉落率|爆率/],
+  ['tutorial','新手引导','level',/新手|引导流程|教学关/],
+  ['experience','体验评审','design-review',/体验评审|心流|可玩性|玩法评审|综合评审|玩家体验/],
+  ['performance','性能优化','performance',/卡顿|性能优化|掉帧|内存泄漏|性能瓶颈|帧率/],
+  ['resources','资源检查','asset-review',/丢失引用|引用丢失|资源检查|资源审查|重复资源|资源引用|missing script/i],
+  ['prototype','玩法原型','systems',/可玩|原型|核心循环|玩法设计/],
+  ['regression','缺陷回归','gameplay',/缺陷|修复|报错|闪退|崩溃|回归|空引用|\bbug\b/i],
+  ['tuning','参数调整','gameplay',/调参|参数调整|调整参数|参数微调/]
+].map(([id,label,direction,pattern])=>({id,label,direction,pattern}))
+
+function detect(goal){
+  // A defect in an existing skill should not suggest producing a new one.
+  const bug=scenes.find(s=>s.id==='regression')
+  return bug.pattern.test(goal)?bug:scenes.find(s=>s.pattern.test(goal))
+}
+const byId=id=>specialties.find(s=>s.id===id)
+
+export function recommend({goal='',mode='auto',scene,specialty,tuning},attached){
+  const text=goal.trim()
+  const card=scene==='tuning'?tuningSpec(tuning):null
+  const request=[text,card?.text].filter(Boolean).join(' ')
+  const error=card?.error||(!request?'请描述想制作或改进的内容。':request.length>5000?'目标和参数合计不能超过 5000 字。':'')
+  const selected=scenes.find(s=>s.id===scene)
+  // Preserve the original request for the task. Ignore trailing exclusions
+  // only while choosing an initial suggestion.
+  const intent=text.split(/[，,。；;\n]\s*(?:不要|不做|不改|不制作|无需|不用|别)/,1)[0]
+  const match=selected||detect(intent)
+  const example=gameWorkflows.find(w=>w.id===match?.id)
+  const direction=intent&&matchSpecialties(intent)[0]
+  const adjustment=/只调|只改|微调|改为|改成|改到|调到|调整到|调至|调整为/.test(intent)
+  const focused=/仅(需|做|分析|检查)|只(要|做|分析|检查|评审|看|给|制作|需要)|先出方案/.test(intent)
+  const soundOnly=/(音效|提示音|wav)[。！!？?]?$/i.test(intent)&&!/联调|特效|动效|音画|和|与/.test(intent)
+  const endToEnd=/端到端|完整(实现|开发|制作|交付|流程)|从零到|到验收|全流程/.test(intent)
+  const auto=endToEnd?'full':adjustment||focused||soundOnly||match?.id==='tuning'?'quick':
+    example?'standard':direction&&!/系统|整套|跨角色|联调|多角色/.test(text)?'quick':'standard'
+  const active=mode==='auto'?auto:mode
+  const base={active,scene:match,error}
+  if(active==='quick'){
+    const numeric=adjustment&&/\d|数值|参数/.test(intent)
+    const specific=soundOnly?matchSpecialties(intent,'audio')[0]:numeric?byId('gameplay'):direction
+    const person=byId(specialty)||byId(selected?.direction)||specific||byId(match?.direction)||byId('technical')
+    const brief=card?'先定位实际读取位置，给出单项改动与回退步骤。':person.brief
+    const prompt=[request,'本次专业方向 · '+person.name,brief,'仅处理本次目标，列出验证依据和未实测项。'].join('\n')
+    return {...base,route:person.role,person,brief,prompt,calls:1,criteria:card?.criteria||person.criteria,
+      reason:specialty?'按指定方向处理，保留当前角色配置。':card||numeric?'先核对一项改动和回退方法。':
+        match||direction?'聚焦当前问题，由一个角色核对结果。':'没有明确匹配，建议先核对技术约束，也可指定其他方向。'}
+  }
+  const fits=request.length<=300&&!/[\x00-\x1f\x7f\u2028\u2029]/.test(request)
+  if(active==='standard'&&example&&attached&&fits){
+    return {...base,route:'workflow',workflow:example,prompt:request,calls:example.tasks.length+1,
+      reason:'匹配「'+example.name+'」模板，直接生成可编辑的待审核清单。'}
+  }
+  const full=active==='full'
+  const reason=full?'由主控按目标拆解，覆盖交付、整合和验证。':
+    !example?'未匹配固定流程，由主控按需选择成员。':
+    !attached?'独立空间不能套用项目模板，建议主控先拆解。':
+    '模板只接收 300 字内的单行目标，改用主控拆解以保留原文。'
+  const prompt=[request,example?'参考场景 · '+example.name:'',
+    full?'先明确需求边界、分工、依赖和验收标准，规划实现、整合、回归验证及回退方式。':
+      '按需求选择必要角色，一般安排 2 至 4 人，给出交付物、依赖和关键验收条件。'].filter(Boolean).join('\n')
+  return {...base,route:'plan',reason,prompt,criteria:card?.criteria||[
+    '交付与原目标和范围逐项对应，能定位实际结果或待完成项。',
+    '说明关键行为的验证条件、证据与未验证项。',
+    ...(full?['核对跨角色接入、回归风险和回退方式。']:[])
+  ]}
+}

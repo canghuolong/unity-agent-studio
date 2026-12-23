@@ -7,6 +7,38 @@ const step=(role,dependsOn=[])=>({role,dependsOn,task:'为{{目标}}制作交付
 const plan=[step('art'),step('audio'),step('test',['audio','art'])]
 const sendTo=w=>(action,p)=>w.send('workflow.'+action,{path:w.a,...p})
 
+test('all built-in game recipes accept a 300-character goal and produce independent review-only plans',async t=>{
+  const w=workspace(t)
+  await w.open(w.a)
+  const send=sendTo(w)
+  const {examples}=await send('list')
+  assert.deepEqual(examples.map(s=>s.id),['pickup','regression','combat','skill','motion','balance','tutorial',
+    'experience','performance','resources','prototype','tuning'])
+  const prompt='水晶 $&'.padEnd(300,'测')
+  for(const {id,revision,tasks} of examples){
+    assert.ok(tasks.length>=2)
+    assert.ok(dependencyLevels(tasks).length>=2)
+    await assert.rejects(send('apply',{id,revision:revision+1,prompt}),/模板已更新/)
+    const task=await w.done(await send('apply',{id,revision,prompt}))
+    assert.equal(task.status,'review')
+    assert.equal(task.dispatch.workflow.builtin,true)
+    assert.equal(task.dispatch.workflow.id,id)
+    assert.deepEqual(task.dispatch.tasks,tasks.map(row=>({...row,task:row.task.replace('{{目标}}',()=>prompt)})))
+    for(const row of task.dispatch.tasks){
+      assert.ok(row.task.includes(prompt))
+      assert.ok(row.criterion.length<=160&&!row.criterion.includes('{{目标}}'))
+      assert.deepEqual(Object.keys(row).sort(),['criterion','dependsOn','role','task'])
+    }
+  }
+  const {id,revision,tasks,name}=examples.find(x=>x.id==='combat')
+  await assert.rejects(send('save',{id,revision,tasks,name}),/模板已更新/)
+  await assert.rejects(send('delete',{id,revision}),/模板已更新/)
+  const copy=await send('save',{name,tasks})
+  const task=await w.done(await send('apply',{...copy,prompt:'普通命中'}))
+  assert.equal(task.dispatch.workflow.builtin,false)
+  assert.equal(w.calls.length,0)
+})
+
 test('templates never transfer grants or approval; reuse creates a new review with no model call or copied artifacts',async t=>{
   const w=workspace(t)
   await w.open(w.a)

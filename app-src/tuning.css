@@ -1,0 +1,7 @@
+.tuning-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 14px;min-width:0}
+.tuning-fields label{display:grid;gap:5px;min-width:0;font-size:13px;font-weight:560;color:var(--ink)}
+.tuning-fields label small{margin-left:7px;color:var(--purple);font-weight:400;font-size:11px}
+.tuning-fields input{width:100%;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--ink);font-weight:400}
+.tuning-fields>small{grid-column:1/-1;line-height:1.6;overflow-wrap:anywhere}
+@media(max-width:660px){.tuning-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+@media(max-width:360px){.tuning-fields{grid-template-columns:minmax(0,1fr)}}

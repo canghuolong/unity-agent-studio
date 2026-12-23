@@ -2,6 +2,7 @@ import React,{useState as use,useEffect as effect,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {BrainCircuit,Gamepad2,CodeXml,Palette,FlaskConical,ScanSearch,Box,FolderOpen,ChevronDown,ChevronRight,ArrowUp,Plus,Square,PanelLeft,Layers3,Clock3,GitBranch,WifiOff,RefreshCw,Check,ClipboardList,Terminal,FileCode2,ShieldCheck,X,ArrowRight,UsersRound,ArrowUpRight,Unplug,FolderGit2,MonitorPlay,Copy,LoaderCircle,Sun,Moon,TriangleAlert,CircleCheck,LockKeyhole,ShieldAlert,FolderCog,Network,Info,ChevronLeft,CheckCheck} from 'lucide-react'
 import {Navigation,Sections,Shortcuts,Directory,DeskInbox,NewTask,todoCount} from './desk'
+import {Producer,ProducerEntry} from './producer'
 import {rpc,version} from './bridge'
 import {ReviewPanel,verdictNames} from './review'
 import {Editions} from './rework'
@@ -134,6 +135,7 @@ function App(){
  const [planning,plan]=use(false),[planDrafts,keepPlans]=use({})
  const [taskSetup,setSetup]=use({}),[includeAudio,addAudio]=use(false),[soundChoices,selectSound]=use({})
  const [inputs,edit]=use({}),[team,group]=use(false),[grant,allow]=use(null),[spinning,spin]=use(false)
+ const [producerDrafts,setProducerDrafts]=use({})
  const input=useRef(), main=useRef(), epoch=useRef(0), busyPoll=useRef(false), approval=useRef()
  const [managed,setManaged]=use('lead'),[globalMode,setGlobal]=use(false)
  const [agentDrafts,holdAgents]=use({}),[docDrafts,holdDocs]=use({})
@@ -193,7 +195,8 @@ function App(){
  const selectable=!!detail&&!demo&&!reviewing&&!busy(detail)&&!detail.local
  const destination=destinations[roleKey]
  const followId=selectable&&destination?.id===detail.id&&destination.follow?detail.id:''
- const freshKey=JSON.stringify([currentPath,role,creating&&(planning||team)?route:''])
+ const taskKey=(target,kind='')=>JSON.stringify([currentPath,target,kind])
+ const freshKey=taskKey(role,creating&&(planning||team)?route:'')
  const inputKey=followId?JSON.stringify([currentPath,role,followId]):freshKey
  const makeSound=soundChoices[inputKey]??(followId?(detail.renderAudio??!!detail.audio?.length):true)
  const setSound=(value,key=inputKey)=>selectSound(old=>({...old,[key]:value}))
@@ -209,6 +212,24 @@ function App(){
  }
  const settingsFor=(group,audio,key=inputKey)=>JSON.stringify([key,group,audio])
  const settingsKey=settingsFor(planning?'plan':team,includeAudio)
+ const producer={value:producerDrafts[currentPath]||{},update:value=>setProducerDrafts(old=>({...old,[currentPath]:value}))}
+ function prepareTask({route:target,prompt,criteria}){
+   const isPlan=target==='plan'
+   const key=taskKey(isPlan?'lead':target,isPlan?'plan':'')
+   const setup=settingsFor(isPlan?'plan':false,false,key)
+   const previous=taskSetup[setup]
+   // Applying an empty form still records its knowledge revision. Protect real
+   // edits (including an explicitly empty knowledge selection), not metadata.
+   if(inputs[key]?.trim()||previous?.criteria?.length||previous?.visual||previous?.learn||
+      previous?.verifyEntries||previous?.knowledgeIds!==undefined||
+      previous?.useMemory!==undefined&&previous.useMemory!==!!data.memorySettings?.recall)return false
+   edit(old=>({...old,[key]:prompt}))
+   setSetup(old=>({...old,[setup]:{criteria,lines:criteria.join('\n')}}))
+   // Starting from a recommendation must never opt in to full access.
+   restrict(old=>({...old,[key]:true}))
+   go('create',target)
+   return true
+ }
  const runOptions=taskSetup[settingsKey]||(followId&&detail.knowledgeIds?{knowledgeIds:detail.knowledgeIds}:{})
  const setOptions=options=>setSetup(prev=>({...prev,[settingsKey]:options}))
  function syncMemory(memorySettings){
@@ -351,7 +372,7 @@ function App(){
  const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
  const approvalKey=JSON.stringify([data.path,role,followId,settings?.revision,project?.git?.branch,fullAccess,write,team,planning,includeAudio,makeSound,!!runOptions.visual,runOptions.useMemory??data.memorySettings?.recall,draft])
  const openProject=()=>{if(!demo){toggle(false);show('project')}}
- const heading=({home:'工作台',create:'新任务',projects:'项目管理',knowledge:'项目知识库',workflows:'工作流模板',memory:'项目记忆',inbox:'知识审核',rules:'开发规范',agents:'Agent 管理',history:'任务记录',git:'项目变更'})[page]||'Unity '+roles[role][0]+' Agent'
+ const heading=({home:'工作台',producer:'智能制作人',create:'新任务',projects:'项目管理',knowledge:'项目知识库',workflows:'工作流模板',memory:'项目记忆',inbox:'知识审核',rules:'开发规范',agents:'Agent 管理',history:'任务记录',git:'项目变更'})[page]||'Unity '+roles[role][0]+' Agent'
  const recent=tasks.filter(t=>!t.parent&&!busy(t)&&t.status!=='review'&&(t.status!=='done'||(t.verdict&&t.verdict!=='pending')))
  const pins=(data.desk?.pins||[]).filter(k=>visible.includes(k))
  const scope=currentPath&&settings?.access!=='isolated'?data.path:data.scratch||'独立目录'
@@ -454,6 +475,7 @@ function App(){
    {page==='projects'?<Projects key={currentPath} data={data} openProject={openProject} update={setProject} go={go} manage={manage} hasDraft={!!docDraft}/>
    :page==='memory'?<MemoryPage key={JSON.stringify([currentPath,id])} {...{data,roles,go,openProject,Sheet}} source={id} sync={syncMemory}/>
    :page==='workflows'?<Workflows key={currentPath} {...{data,Icon,go,openProject}}/>
+   :page==='producer'?<Producer key={currentPath} {...producer} {...{data,go,Icon}} prepare={prepareTask}/>
    :page==='knowledge'||page==='rules'||page==='inbox'?<>
     {page==='inbox'?<InboxPage initialId={id} path={currentPath} key={currentPath} Sheet={Sheet} go={go} dirty={!!docDraft} apply={applyDocs} count={countInbox}/>:<Knowledge path={currentPath} projectName={shortName(currentPath)} kind={page} summary={data.context} openProject={openProject} Sheet={Sheet} draft={docDraft} setDraft={setDocDraft} onSaved={applyDocs}/>}
    </>:page==='agents'?<Agents key={JSON.stringify([currentPath,bucket,visible])} items={data.customAgents||[]} applyRoster={applyRoster} path={currentPath} projectName={shortName(currentPath)} global={global} setGlobal={setGlobal}
@@ -462,6 +484,7 @@ function App(){
       <span>文件冲突提醒 · {roles[warning.role][0]}和{roles[warning.conflicts[0].role][0]} Agent 可能同时修改 {warning.conflicts[0].path}</span>
       <button className="link" onClick={()=>go(warning.role)}>查看任务</button>
     </div>}
+    <ProducerEntry {...producer} open={()=>go('producer')}/>
     <DeskInbox key={currentPath} {...{data,roles,go,filter,setFilter,time}}/>
     {!currentPath&&<button className="ws-connect" onClick={openProject}><FolderOpen/><span>连接项目</span><small>载入独立的 Agent 配置、资料与历史</small><ChevronRight/></button>}
     {underway.length>0&&<><div className="between section-title"><h3>进行中</h3><small>{running.length} 项执行中</small></div><TaskList items={underway}/></>}
@@ -479,6 +502,7 @@ function App(){
      {archived?<p className="warning">此角色已归档，请重新选择。</p>:<>
        {Composer}
        <div className="examples">
+        <button onClick={()=>go('producer')}><BrainCircuit/>智能制作人</button>
         {!draft&&<button onClick={()=>{text(roles[role][4]);input.current?.focus()}}><Plus/>填入示例</button>}
         {role==='audio'&&<button onClick={()=>show('sound')}><AudioLines/>本机合成</button>}
         {currentPath&&<button onClick={()=>go('workflows')}><Network/>从模板开始</button>}

@@ -1,6 +1,7 @@
 import React,{useEffect,useId,useState} from 'react'
 import {ArrowRight,Check,GitFork,Library,RefreshCw,Save,Trash2} from 'lucide-react'
 import {dependencyLevels,nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {gameWorkflows} from '../plugins/unity-agent-studio/lib/game-workflows.mjs'
 import {rpc} from './bridge'
 
 const states={queued:'排队中',running:'执行中',done:'已交付',failed:'失败',stopped:'已停止',
@@ -61,7 +62,8 @@ export function SaveWorkflow({task,rows,Sheet,disabled}){
   const [open,show]=useState(false),[name,edit]=useState(''),[busy,lock]=useState(false),[error,fail]=useState(''),[saved,mark]=useState('')
   const [replace,toggle]=useState(true)
   const source=task.dispatch.workflow
-  const canUpdate=source&&!['pickup','regression'].includes(source.id)
+  // Older plans only recorded the id, revision and name.
+  const canUpdate=source&&!(source.builtin??gameWorkflows.some(item=>item.id===source.id))
   const canReplace=!!task.prompt&&rows.some(r=>r.task.includes(task.prompt)||r.criterion.includes(task.prompt))
   async function save(update){
     lock(true);fail('')
