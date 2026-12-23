@@ -42,7 +42,8 @@ test('all seven roles can send full-access tasks directly and share one reminder
     assert.equal(req.cwd,w.a)
     assert.match(req.instructions,/完全权限/)
     assert.doesNotMatch(req.instructions,/已确认完全权限|发现未确认的改动/)
-    assert.match(req.instructions,/AGENTS.md/)
+    assert.match(req.instructions,/AGENTS\.md.*Git 操作.*等待明确同意/)
+    assert.doesNotMatch(req.instructions,/禁止提交/)
     assert.doesNotMatch(req.instructions,/只读模式|仅限当前 Unity 项目/)
     assert.match((await w.send('acceptance.report',{path:w.a,id:task.id})).markdown,/完全权限/)
   }

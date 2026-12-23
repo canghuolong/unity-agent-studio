@@ -216,7 +216,8 @@ test('write requests only run on the confirmed branch and exclude other jobs', a
   assert.equal(s.calls.length, 1);
   assert.equal(s.calls[0].writable, true);
   assert.ok(s.calls[0].prompt.includes(branch));
-  assert.match(s.calls[0].prompt, /禁止提交/);
+  assert.match(s.calls[0].prompt, /AGENTS\.md.*Git 操作和目录清理/);
+  assert.doesNotMatch(s.calls[0].prompt, /禁止提交/);
   await assert.rejects(s.start({ path: s.a, role: 'test' }), /忙/);
   await s.send('stop', { id });
   await tick();
