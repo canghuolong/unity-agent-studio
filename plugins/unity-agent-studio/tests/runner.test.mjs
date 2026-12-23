@@ -136,6 +136,20 @@ test('full access uses the explicit app-server sandbox at process, thread and tu
   assert.ok(events.some(e=>e.text?.includes('完全权限')));
 });
 
+test('full access reports intended edits separately from completed file evidence', async t => {
+  const { run, events } = fixture(t, { policy: {type:'dangerFullAccess'}, turn: ({emit}) => {
+    const item={type:'fileChange',changes:[{path:'Assets/Old.prefab',kind:{type:'update',movePath:'Assets/New.prefab'}}]};
+    emit('item/started',{item});
+    emit('item/completed',{item:{...item,status:'failed'}});
+    emit('item/started',{item:{type:'fileChange'}});
+    emit('item/completed',{item:{type:'fileChange',status:'completed',changes:[{path:'Assets/UI.asset'}]}});
+    emit('turn/completed',{turn:{id:'turn1',status:'completed',items:[{type:'agentMessage',text:'done'}]}});
+  }});
+  await run({writable:true,fullAccess:true});
+  assert.deepEqual(events.filter(e=>e.type==='fileIntent').flatMap(e=>e.paths),['Assets/Old.prefab','Assets/New.prefab']);
+  assert.deepEqual(events.filter(e=>e.type==='files').flatMap(e=>e.paths),['Assets/UI.asset']);
+});
+
 test('an explicit full run cannot use a different sandbox or downgraded permission', async t => {
   const { run, sent } = fixture(t, { policy:{type:'workspaceWrite',networkAccess:false,
     writableRoots:[],excludeTmpdirEnvVar:true,excludeSlashTmp:true} });
@@ -263,7 +277,7 @@ test('applies a role, selected model and explicit skill without replacing local 
   });
   await run({ instructions: '角色规则', model: 'demo', effort: 'high', skills: [chosen] });
   const init = sent.find(m => m.method === 'initialize').params;
-  assert.equal(init.clientInfo.version, '1.6.1');
+  assert.equal(init.clientInfo.version, '1.6.2');
   const start = sent.find(m => m.method === 'thread/start').params;
   assert.equal(start.model, 'demo');
   assert.match(start.developerInstructions, /上级规则[\s\S]+角色规则/);

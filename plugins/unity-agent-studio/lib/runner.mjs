@@ -316,6 +316,10 @@ function session({ cwd, prompt, image, writable, fullAccess = false, signal, onE
           break;
         case 'item/started':
           if (item.type === 'commandExecution') log('正在执行本地命令');
+          if (fullAccess && item.type === 'fileChange' && Array.isArray(item.changes)) {
+            const paths = item.changes.flatMap(change => [change?.path, change?.kind?.movePath]).filter(p => typeof p === 'string');
+            if (paths.length) onEvent({ type: 'fileIntent', paths });
+          }
           break;
         case 'item/completed':
           if (item.type === 'agentMessage') {

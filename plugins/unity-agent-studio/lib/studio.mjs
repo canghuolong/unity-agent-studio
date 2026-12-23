@@ -1,5 +1,6 @@
 import manifest from '../plugin.json' with {type:'json'};
 import { DatabaseSync } from 'node:sqlite'
+import { schedulingIssue, promptTargets, addTargets, diffPaths, targetLimit } from './parallel.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -26,7 +27,7 @@ export const roles = {
 const active=t=>t.status==='running'||t.status==='queued'
 const hasProjectSkill=config=>Array.isArray(config?.skills)&&config.skills.some(id=>typeof id==='string'&&id.startsWith('project-'))
 const step=(step,status='pending')=>({step,status})
-const brief=({id,role,status,prompt,parent,created,updated,team,writable,fullAccess,verdict})=>({id,role,status,...(fullAccess&&{fullAccess:true}),...(verdict&&{verdict}),prompt:prompt.slice(0,140),parent,created,updated,team:!!team,writable:!!writable})
+const brief=({id,role,status,prompt,parent,created,updated,team,writable,fullAccess,verdict,conflictCount})=>({id,role,status,...(fullAccess&&{fullAccess:true}),...(conflictCount>0&&{hasConflicts:true}),...(verdict&&{verdict}),prompt:prompt.slice(0,140),parent,created,updated,team:!!team,writable:!!writable})
 const stages=includeAudio=>['主控拆解需求',includeAudio?'策划、美术与音效并行评估':'策划与美术并行评估','程序设计实现方案','测试与审查并行核对','主控汇总交付']
 const log=(t,text)=>{t.logs.push({at:Date.now(),text});if(t.logs.length>120)t.logs.shift()}
 const message=e=>String(e?.message||'执行失败').slice(0,800)
@@ -45,6 +46,9 @@ export function createStudio(dataDir, services={}) {
   // Shared by all roles for this project, independent of the browser port and model settings.
   const usedFull=db.prepare("SELECT 1 FROM prefs WHERE key='fullAccessUsed:' || ?")
   const markFull=db.prepare("INSERT OR IGNORE INTO prefs VALUES ('fullAccessUsed:' || ?, '1')")
+  const parallelPref=db.prepare("SELECT value FROM prefs WHERE key='parallelFullAccess:' || ?")
+  const saveParallel=db.prepare("INSERT OR REPLACE INTO prefs VALUES ('parallelFullAccess:' || ?, ?)")
+  const parallelEnabled=()=>parallelPref.get(path)?.value==='1'
   const persist=db.prepare('INSERT OR REPLACE INTO tasks VALUES (?,?,?,?)')
   const running=new Map()
   const sounds=soundBank(db)
@@ -119,14 +123,17 @@ export function createStudio(dataDir, services={}) {
   const selectBrief=`SELECT id,created,json_extract(body,'$.role') role,json_extract(body,'$.status') status,
    substr(json_extract(body,'$.prompt'),1,140) prompt,json_extract(body,'$.parent') parent,json_extract(body,'$.updated') updated,
    json_extract(body,'$.team') team,json_extract(body,'$.writable') writable,json_extract(body,'$.fullAccess') fullAccess,
-   json_extract(body,'$.verdict') verdict FROM tasks WHERE project=?`
+   json_array_length(body,'$.conflicts') conflictCount,json_extract(body,'$.verdict') verdict FROM tasks WHERE project=?`
   const list=db.prepare(selectBrief+' ORDER BY created DESC,rowid DESC LIMIT 100')
   const findTasks=db.prepare(selectBrief+` AND (?='' OR json_extract(body,'$.role')=?)
       AND (?='' OR instr(lower(json_extract(body,'$.prompt')),lower(?))>0)
       AND (?='' OR (json_extract(body,'$.status')='done' AND COALESCE(json_extract(body,'$.verdict'),'pending')=?))
       ORDER BY created DESC,rowid DESC LIMIT 51 OFFSET ?`)
   function state(){
-    return {version:manifest.version,fullAccessUsed:!!usedFull.get(path),...(!path&&{scratch}),...(services.development&&{development:true}),platform:process.platform,arch:process.arch,agents:summaries(profiles),templates:summaries(templates),
+    const parallelRuns=[...running.values()].filter(r=>r.targets&&active(r.t)).map(({t,targets})=>({
+      role:t.role,files:[...targets.values()],conflicts:t.conflicts||[]
+    }))
+    return {version:manifest.version,parallelFullAccess:parallelEnabled(),parallelRuns,fullAccessUsed:!!usedFull.get(path),...(!path&&{scratch}),...(services.development&&{development:true}),platform:process.platform,arch:process.arch,agents:summaries(profiles),templates:summaries(templates),
       context:documents.summary(path),candidateCount:inbox.count(path),projects:recent.all(),path,project,unity,codex,issue,tasks:list.all(path).map(brief)}
   }
   function checkPath(p){
@@ -173,6 +180,56 @@ export function createStudio(dataDir, services={}) {
     const t={id:randomUUID(),created:Date.now(),role,prompt,path,parent,team,writable,status:'queued',steps:[],logs:[],result:'',diff:''}
     log(t,parent?'主控已分配任务':'已创建任务');save(t);return t
   }
+  // Retain overlapping paths for this run only, even if a peer finishes
+  // and its role starts another task. Never share prompts or results.
+  function rememberPeer(self,peer){
+    const role=peer.t.role
+    if(!self.peers.has(role))self.peers.set(role,new Set())
+    const known=self.peers.get(role)
+    for(const key of peer.targets.keys()){
+      if(known.size>=targetLimit)break
+      known.add(key)
+    }
+  }
+  function warnOverlap({t,targets,peers}){
+    let changed=false
+    for(const [role,other] of peers){
+      for(const [key,path] of targets){
+        if(t.conflicts?.length>=20)return changed
+        if(!other.has(key)||t.conflicts?.some(c=>c.role===role&&c.path===path))continue
+        t.conflicts??=[]
+        t.conflicts.push({role,path})
+        log(t,'文件冲突提醒 · 与'+roles[role].split('。')[0]+' Agent 可能同时修改 '+path)
+        changed=true
+      }
+    }
+    return changed
+  }
+  function registerWriter(entry){
+    const {t}=entry
+    entry.targets=promptTargets(t.prompt,t.path||scratch)
+    entry.peers=new Map()
+    for(const other of running.values()){
+      if(!other.targets||!active(other.t))continue
+      for(const [self,peer] of [[entry,other],[other,entry]]){
+        rememberPeer(self,peer)
+        log(self.t,'正在与'+roles[peer.t.role].split('。')[0]+' Agent 并行写入，请留意同一文件的改动。')
+      }
+      warnOverlap(other)
+      save(other.t)
+    }
+    warnOverlap(entry)
+  }
+  function reportTargets(entry,paths){
+    const count=entry.targets.size
+    addTargets(entry.targets,paths,entry.t.path||scratch)
+    if(entry.targets.size===count)return
+    for(const run of running.values()){
+      if(!run.peers||!active(run.t))continue
+      if(run!==entry)rememberPeer(run,entry)
+      if(warnOverlap(run)&&run!==entry)save(run.t)
+    }
+  }
   async function execute(t,controller,instruction='',settings){
     const profile=settings[t.role], attached=!!t.path&&profile.access!=='isolated'
     t.profile=snapshot(profile,t.writable,attached,t.fullAccess)
@@ -183,7 +240,9 @@ export function createStudio(dataDir, services={}) {
     }
     const signal=controller.signal
     const temporaryAudio=t.writable&&t.role==='audio'&&settings.renderAudio!==false?temporarySounds(scratch):null
-    running.set(t.id,{controller,t})
+    const entry={controller,t}
+    if(t.fullAccess)registerWriter(entry)
+    running.set(t.id,entry)
     t.status='running';log(t,'正在准备 Codex 会话')
     log(t,'角色配置 v'+profile.revision+' · '+(profile.model||'默认模型')+(profile.effort?' / '+profile.effort:''))
     if(t.profile.skills.length)log(t,'已选择 Skills · '+t.profile.skills.join('、'))
@@ -229,7 +288,7 @@ export function createStudio(dataDir, services={}) {
           throw Error('角色权限已更新，请重新核对后发送')
       }
       const policy=t.fullAccess?
-        '本次单人任务使用角色已保存的完全权限。Codex 命令可访问工作目录外文件和网络，仅按用户明确要求操作。不得读取无关资料、传出机密、改变系统权限或修改其他项目。'+
+        '本次单人任务使用角色已保存的完全权限。其他角色可能并行工作，写入前重新读取目标文件，保留他人改动，发现冲突请说明涉及的文件。Codex 命令可访问工作目录外文件和网络，仅按用户明确要求操作。不得读取无关资料、传出机密、改变系统权限或修改其他项目。'+
         (attached?'修改前检查项目状态，有 Git 时复查 git status 和 git branch --show-current。保留已有改动，遵守项目分支规则。修改 Unity 资源前核对 Force Text 和配套 .meta。':'当前从独立空间开始执行。'):
         t.writable?'仅限当前 Unity 项目。修改前运行 git status 和 git branch --show-current，发现改动或分支不符就停止。当前经确认的分支为 '+t.branch+'。'+
         (temporaryAudio?'只允许按明确要求保存本次生成的 WAV，核对配套 .meta，不修改其他资源。':'只允许修改完成任务需要的源码和配套 .meta。不可改场景、预制体、ProjectSettings、Packages 或二进制资源。'):
@@ -279,7 +338,8 @@ export function createStudio(dataDir, services={}) {
       if(t.fullAccess)markFull.run(t.path)
       const r=await run({prompt,image,instructions,pipeline,renderSound,proposeKnowledge,model:profile.model,effort:profile.effort,skills:profile.skills,mcp:profile.mcp,
         cwd:attached?t.path:scratch,writable:t.writable,fullAccess:t.fullAccess===true,signal,onEvent:e=>{
-        if(signal.aborted)return
+        if(signal.aborted||!active(t))return
+        if(t.fullAccess&&(e.type==='files'||e.type==='fileIntent')&&Array.isArray(e.paths))reportTargets(entry,e.paths)
         if(e.type==='log')log(t,e.text)
         if(e.type==='command'){
           proof.commands??={total:0,failed:0}
@@ -289,7 +349,10 @@ export function createStudio(dataDir, services={}) {
         if(e.type==='files'&&t.writable&&Array.isArray(e.paths))
           proof.files.push(...e.paths.slice(0,Math.max(0,200-proof.files.length)))
         if(e.type==='plan'&&!t.team)t.steps=e.steps
-        if(e.type==='diff')t.diff=e.diff
+        if(e.type==='diff'){
+          t.diff=e.diff
+          if(t.fullAccess&&typeof e.diff==='string')reportTargets(entry,diffPaths(e.diff))
+        }
         if(e.type==='thread')t.threadId=e.threadId
         save(t)
       }})
@@ -312,7 +375,12 @@ export function createStudio(dataDir, services={}) {
       throw e
     }finally{
       try{temporaryAudio?.close()}catch{log(t,'有临时 WAV 未能清理，请检查工作台 scratch 目录')}
-      if(t.writable&&attached){await refresh().catch(()=>{});log(t,'写入任务结束，请检查 Git 状态和资源对应的 .meta')}
+      if(t.writable&&attached){
+        // An in-flight inspection may predate this writer's last change.
+        if(refreshing)await refreshing.catch(()=>{})
+        await refresh().catch(()=>{})
+        log(t,'写入任务结束，请检查 Git 状态和资源对应的 .meta')
+      }
       save(t);running.delete(t.id)
     }
   }
@@ -361,6 +429,12 @@ export function createStudio(dataDir, services={}) {
     if(!p||typeof p!=='object')throw Error('参数格式错误')
     switch(action){
       case 'state': return state()
+      case 'parallel.set':{
+        checkPath(p)
+        if(typeof p.enabled!=='boolean')throw Error('请明确指定并行开关状态')
+        saveParallel.run(path,p.enabled?'1':'0')
+        return {parallelFullAccess:parallelEnabled()}
+      }
       case 'history': return history(p)
       case 'acceptance.get': case 'acceptance.review': case 'acceptance.report': case 'acceptance.source':
       case 'acceptance.attach': case 'acceptance.file': case 'acceptance.detach':{
@@ -488,7 +562,8 @@ export function createStudio(dataDir, services={}) {
           if(isTeam||!allowed||!ready)throw Error('请检查写入权限、分支和项目状态')
         }
         const busy=[...running.values()].map(r=>r.t)
-        if(busy.length&&(isTeam||writable||busy.length+selected.length>3||busy.some(t=>t.writable||t.team||selected.includes(t.role))))throw Error('当前角色或工作区忙，请稍后再试')
+        const conflict=schedulingIssue(busy,{selected,team:isTeam,writable,fullAccess},parallelEnabled())
+        if(conflict)throw Error(conflict)
         const t=create(role,prompt,null,isTeam,writable),controller=new AbortController()
         if(fullAccess){
           t.fullAccess=true

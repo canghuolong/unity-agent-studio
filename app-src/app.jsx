@@ -10,6 +10,7 @@ import {Knowledge} from './knowledge'
 import {Projects,ProjectLinks,Records,shortName} from './projects'
 import {Settings2,SlidersHorizontal,BookOpen,ScrollText,Folders,Layers} from 'lucide-react'
 import {Agents,accessNames} from './agents'
+import {ParallelBar,FileWarnings} from './parallel'
 const roles={
   lead:['主控',BrainCircuit,'拆解需求，调度团队，整合交付','#7255d9','拆解角色技能系统的开发任务，列出依赖和验收标准。'],
   design:['策划',Gamepad2,'玩法设计、数值与规则','#d48628','设计一个能在战斗中打断的蓄力技能，列出数值和边界条件。'],
@@ -67,6 +68,7 @@ function Details({t,tab,setTab,stop,go,all,sim,Sheet,changed,retry,reviewDraft,e
  <h2 className="prompt">{t.prompt}</h2><div className="meta"><Clock3/>{time(t.created,true)}<em/> {sim?'示例任务':t.local?'本机合成':t.team?'团队协作':t.fullAccess?'完全权限':t.writable?'允许写入':'只读任务'}</div>
  {t.context&&<div className="am-snapshot">项目资料 v{t.context.revision} · {t.context.enabled} 条知识 · {t.context.hasRules?'已加载开发规范':'暂无开发规范'}</div>}
  {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
+ <FileWarnings task={t} roles={roles}/>
  {!t.local&&<Progress t={t}/>}
  {t.status==='done'&&!sim&&t.path&&<div className="wf-promote">{submitted
    ?<button className="link" onClick={()=>go('inbox')}><Check/>已加入待审核 · 查看</button>
@@ -104,6 +106,7 @@ function Project({data,close,update}){
 function App(){
  const [live,setLive]=use(null),[demo,setDemo]=use(false),[page,setPage]=use('home'),[id,select]=use(null),[item,setItem]=use(null),[tab,setTab]=use(0)
  const [modal,show]=use(''),[error,fail]=use(''),[drawer,toggle]=use(false),[dark,theme]=use(false),[sending,wait]=use(false)
+ const [savingParallel,setSavingParallel]=use(false)
  const [taskSetup,setSetup]=use({}),[includeAudio,addAudio]=use(false),[makeSound,setSound]=use(true)
  const [inputs,edit]=use({}),[team,group]=use(false),[grant,allow]=use(null),[spinning,spin]=use(false)
  const input=useRef(), main=useRef(), epoch=useRef(0), busyPoll=useRef(false), approval=useRef()
@@ -185,8 +188,17 @@ function App(){
   spin(true);fail('')
   try{const next=await rpc('refresh');if(next.path!==live.path)setProject(next);else setLive(next)}catch(e){fail(e.message)}finally{spin(false)}
  }
+ async function changeParallel(enabled){
+  if(savingParallel||demo)return
+  setSavingParallel(true);fail('')
+  try{
+    const result=await rpc('parallel.set',{path:currentPath,enabled})
+    epoch.current++
+    setLive(old=>old?.path===currentPath?{...old,parallelFullAccess:result.parallelFullAccess}:old)
+  }catch(e){fail(e.message)}finally{setSavingParallel(false)}
+ }
  async function submit(confirmed=false){
-  if(!draft.trim()||sending||demo)return
+  if(!draft.trim()||sending||savingParallel||demo)return
   if(confirmed&&approval.current!==approvalKey){show('');fail('任务、角色权限或项目已变化，请重新核对后发送。');return}
   if(write&&!canWrite){show('');return}
   if(!confirmed&&((write&&!fullAccess)||team||runOptions.visual)){approval.current=approvalKey;show('confirm');return}
@@ -236,8 +248,12 @@ function App(){
      record.files.some(f=>f.supplied)?'截图不会自动再次发送，需要读图时请在「知识与验收」中重新选择。':''].join(''))
    setTab(2);input.current?.focus()
  }
- const TaskList=({items})=><div className="card list">{items.map(t=><button key={t.id} onClick={()=>go(t.role,t.id)}><Icon role={t.role} size={16}/><div><strong>{t.prompt}</strong><small>{roles[t.role][0]} Agent · {time(t.created,true)}{t.parent?' · 子任务':t.team?' · 团队协作':''}{t.fullAccess&&' · 完全权限'}{t.status==='done'&&' · '+(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</small></div><Status value={t.status}/><ChevronRight/></button>)}{!items.length&&<div className="empty"><ClipboardList/>当前项目暂无任务</div>}</div>
+ const TaskList=({items})=><div className="card list">{items.map(t=><button key={t.id} onClick={()=>go(t.role,t.id)}><Icon role={t.role} size={16}/><div><strong>{t.prompt}</strong><small>{roles[t.role][0]} Agent · {time(t.created,true)}{t.parent?' · 子任务':t.team?' · 团队协作':''}{t.fullAccess&&' · 完全权限'}{t.hasConflicts&&<span className="parallel-badge"> · 文件冲突提醒</span>}{t.status==='done'&&' · '+(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</small></div><Status value={t.status}/><ChevronRight/></button>)}{!items.length&&<div className="empty"><ClipboardList/>当前项目暂无任务</div>}</div>
+ const warning=(data.parallelRuns||[]).find(run=>run.conflicts.length)
  const Composer=<div className="composer">
+  {!demo&&<ParallelBar data={data} roles={roles} active={active} role={role} draft={draft}
+   request={{selected:runOptions.independent?['art','review']:[role],team,writable:write,fullAccess}}
+   saving={savingParallel} sending={sending} change={changeParallel}/>}
   {fullAccess&&!data.fullAccessUsed&&<div className="notice am-risk am-advice" role="status"><ShieldAlert/><div>
    <strong>{project?'本项目':'独立空间'}首次使用完全权限</strong> · 发送后直接执行，可读写工作目录外的文件、运行命令并联网。只在首次使用时提醒。
    {project?.git?.reason&&<div>{project.git.reason}。请保留已有改动并遵守项目规则。</div>}
@@ -252,7 +268,7 @@ function App(){
    <button aria-label="知识与验收" className={cls('option',Object.keys(runOptions).length&&'on')} onClick={()=>show('setup')}><ClipboardList/>知识与验收{runOptions.criteria?.length>0&&' · '+runOptions.criteria.length}{runOptions.learn&&<Check/>}{runOptions.visual&&(runOptions.independent?' · 双人审图':' · 已选图')}</button>
    {configuredFull&&<button className="option" onClick={()=>{allow(!fullAccess);fail('')}}>{fullAccess?'仅本次只读':'恢复完全权限'}</button>}
    {eligible&&!team&&!runOptions.visual&&<button className={cls('option',write&&'on')} onClick={()=>canWrite?allow(!write):openProject()} title={canWrite?'本次允许修改项目文件':project?.git?.reason||'请先连接 Unity 项目'}><FileCode2/>{write?'取消写入':canWrite?'允许写入':project?'查看写入条件':'连接项目'}</button>}
-   </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||sending||!data.codex.available||!!data.issue||(write&&!canWrite)} onClick={()=>submit()}>{sending?'提交中':'发送'}<ArrowUp size={16}/></button></div>
+   </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||sending||savingParallel||!data.codex.available||!!data.issue||(write&&!canWrite)} onClick={()=>submit()}>{sending?'提交中':'发送'}<ArrowUp size={16}/></button></div>
  </div>
  return <div className={cls('app',dark&&'dark',drawer&&'expanded')}>
  {drawer&&<div className="mask" onClick={()=>toggle(false)}/>}
@@ -299,6 +315,10 @@ function App(){
     <div className="between title ws-title"><div><h1>团队总览</h1><p>{shortName(currentPath)} <em/> {ids.length} 个 Agent <em/> {active.length} 项运行中</p></div>
      <button className="outline" onClick={()=>go('projects')}><FolderCog/>项目管理</button></div>
     {currentPath?<ProjectLinks data={data} manage={manage} go={go} hasDraft={!!docDraft}/>:<button className="ws-connect" onClick={openProject}><FolderOpen/><span>连接项目</span><small>载入独立的 Agent 配置、资料与历史</small><ChevronRight/></button>}
+    {warning&&<div className="notice am-risk parallel-warning" role="status"><TriangleAlert/>
+      <span>文件冲突提醒 · {roles[warning.role][0]}和{roles[warning.conflicts[0].role][0]} Agent 可能同时修改 {warning.conflicts[0].path}</span>
+      <button className="link" onClick={()=>go(warning.role)}>查看任务</button>
+    </div>}
     <section className="hero"><div className="row"><Icon role="lead" size={21}/><h3>给主控 Agent 分配任务</h3></div>
      {Composer}
      <div className="examples"><button onClick={()=>{text(roles.lead[4]);input.current?.focus()}}><Plus/>拆解技能系统</button><button onClick={()=>simulate(true)}><Play/>预览工作流程</button></div>
