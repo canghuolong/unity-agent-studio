@@ -39,6 +39,9 @@ function command({path,pid},group,verb,args,signal){
   })
 }
 function report(run,mode,filter){
+  const actual=String(run.mode).toLowerCase()
+  if(run.simulated||run.mode!=null&&actual!==mode&&!(mode==='editmode'&&actual==='editor')||
+    run.filter!=null&&run.filter!==filter)throw Error('编辑器未按本次测试模式或筛选执行')
   const counts=run.summary,fields=['total','passed','failed','skipped','inconclusive']
   if(!counts||!fields.every(k=>Number.isSafeInteger(counts[k])&&counts[k]>=0&&counts[k]<1e9)||
      counts.total!==fields.slice(1).reduce((n,k)=>n+counts[k],0)||
@@ -46,7 +49,17 @@ function report(run,mode,filter){
   if(!counts.total)throw Error('没有匹配的测试用例')
   const passed=counts.total===counts.passed
   const results=Array.isArray(run.results)?run.results:[]
-  const failures=results.filter(r=>r.status!=='Passed').slice(0,6).map(r=>({
+  // The Pipeline may return only failures. Never infer success from an empty
+  // detail list, or ignore an explicit failed/skipped case in a passing run.
+  const issues=results.filter(r=>r.status!=='Passed')
+  if(results.length-issues.length>counts.passed||issues.length>counts.total-counts.passed)
+    throw Error('测试明细与计数不一致，无法作为验收依据')
+  // Check literal names when Unity supplies every case. Leave expression
+  // filters to the Test Framework rather than evaluating user-supplied regex.
+  if(passed&&results.length===counts.total&&/^[\p{L}\p{N}_.]+$/u.test(filter)&&
+    results.every(r=>r.fullName&&!r.fullName.toLowerCase().includes(filter.toLowerCase())))
+    throw Error('测试用例名称与本次筛选不符，无法作为验收依据')
+  const failures=issues.slice(0,6).map(r=>({
     name:String(r.fullName||'未命名用例').slice(0,220),status:String(r.status).slice(0,32),message:String(r.message||'').slice(0,480)
   }))
   const open='<test-run id="'+xml(run.id)+'" name="Unity '+mode+'" filter="'+xml(filter)+'" result="'+(passed?'Passed':'Failed')+'" '+fields.map(k=>k+'="'+counts[k]+'"').join(' ')+'>'
@@ -126,6 +139,7 @@ export async function verifyEditor({path,mode,filter='',signal:cancel},services=
     ...(filter.trim()?['--filter',filter.trim()]:[])])
   const id=run?.operation?.id
   if(typeof id!=='string'||!/^[a-z0-9_-]{6,96}$/i.test(id))throw Error('没有收到测试运行编号，请检查 Unity Test Framework 和匹配用例')
+  if(id===previous?.id||id===previous?.operation?.id)throw Error('测试运行编号与上次相同，请重新验证')
   let retries=0
   for(let i=0;i<620;i++){
     signal.throwIfAborted()

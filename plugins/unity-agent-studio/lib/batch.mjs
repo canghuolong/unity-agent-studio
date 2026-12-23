@@ -32,6 +32,7 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
       save(child)
     }
     row.status=child.status
+    if(child.outcome)Object.assign(row,{outcome:child.outcome,blocked:child.blocked})
     if(child.profile)row.executedAccess=child.profile.access
     if(child.conflicts?.length)row.conflicts=child.conflicts
     if(child.error)row.error=child.error
@@ -39,7 +40,7 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
       root.audio=child.audio
       root.audioSource=child.id
     }
-    log(root,nameOf(row.role)+' Agent · '+(row.error||'已交付'))
+    log(root,nameOf(row.role)+' Agent · '+(row.error||row.outcome||'已交付'))
     update()
     wake()
   }
@@ -68,7 +69,8 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
     if(redo)deliveries.push(redo.previous)
     const job=execute(child,control,redo?'交付清单中本角色的资料为上次版本，修改意见以本轮为准。':'',
       {...settings,mode:'worker',deliveries,history:redo?.history,
-      criteria:[row.criterion],renderAudio:row.renderAudio,clipIndex:row.clipIndex,refineOnly:row.refineOnly})
+      criteria:[...new Set([row.criterion,...(root.goal?.kind==='implementation'?root.goal.criteria:[])])],
+      renderAudio:row.renderAudio,clipIndex:row.clipIndex,refineOnly:row.refineOnly})
       .then(()=>finish(row),error=>finish(row,control.signal.aborted?'stopped':'failed',reason(error)))
       .finally(()=>{workers.delete(child.id);jobs.delete(job)})
     jobs.add(job)
@@ -85,9 +87,14 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
       for(const row of rows){
         if(row.status!=='queued'||signal.aborted)continue
         const parents=row.dependsOn.map(r=>byRole.get(r))
-        const missing=parents.find(failed)
+        for(const parent of parents){
+          if(parent.status!=='done'||parent.blocked)continue
+          const gap=settings.prerequisite?.(children.get(parent.role))
+          if(gap)Object.assign(parent,{blocked:true,outcome:gap})
+        }
+        const missing=parents.find(r=>failed(r)||r.blocked)
         if(missing){
-          finish(row,'stopped','前置任务未完成 · '+nameOf(missing.role)+' Agent')
+          finish(row,'stopped','前置任务未完成 · '+nameOf(missing.role)+' Agent'+(missing.outcome?' · '+missing.outcome:''))
           continue
         }
         const child=children.get(row.role)

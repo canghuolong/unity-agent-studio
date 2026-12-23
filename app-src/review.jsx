@@ -3,12 +3,60 @@ import {Camera,ClipboardCheck,Download,FileCheck2,RefreshCw,X,TriangleAlert,Chec
 import {rpc} from './bridge'
 import {download,fileBlob} from './sound'
 import {ReviewMedia} from './review-media'
-import {Editions} from './rework'
+import {Editions,GoalScope} from './rework'
 import {DraftStatus,openDraft,useDraft} from './drafts'
-import {EditorVerification,EditorEvidence} from './editor-verification'
+import {EditorVerification,EditorEvidence,TestRuns} from './editor-verification'
+import {nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {actionLabels} from './goal'
 
 export const verdictNames={pending:'待验收',accepted:'验收通过',insufficient:'证据不足',changes:'需修改',stale:'需复验'}
 const decisions={pass:'通过',fail:'未通过',insufficient:'证据不足'}
+
+export function OutcomeLine({task}){
+  if(!task?.outcome)return null
+  // Interrupted runs have no acceptance tab, but may already have changed files.
+  if(task.assessment&&['failed','stopped'].includes(task.status))
+    return <DevelopmentReview assessment={task.assessment}/>
+  return <small className="rv-outcome" title={task.outcome}>{task.outcome}</small>
+}
+
+export function FileChanges({changes}){
+  const [page,select]=useState(0)
+  const size=25,count=changes.length,pages=Math.ceil(count/size)
+  const start=Math.min(page,pages-1)*size
+  const labels={...actionLabels,rename:'重命名'}
+  const state=f=>!f?'未知':f.exists?f.hash||'存在':'不存在'
+  if(!count)return null
+  return <details>
+    <summary>本轮实际变化 · {count} 项</summary>
+    {pages>1&&<div className="rv-page">
+      <button className="link" disabled={!start} onClick={()=>select(start/size-1)}>上一页文件</button>
+      <small>{start+1}–{Math.min(start+size,count)} / {count}</small>
+      <button className="link" disabled={start+size>=count} onClick={()=>select(start/size+1)}>下一页文件</button>
+    </div>}
+    <ol start={start+1}>{changes.slice(start,start+size).map((f,i)=><li key={i}>
+      {f.role&&nameOf(f.role)+' · '}{labels[f.type]||f.type} · {f.from&&f.from+' → '}{f.path}
+      <small>第 {f.round} 轮 · 任务 {f.taskId}{f.batchId!==f.taskId&&' · 批次 '+f.batchId}</small>
+      {f.mate&&<small>配对 · {f.mate}</small>}
+      <small>变更前 · {state(f.before)}</small><small>变更后 · {state(f.after)}</small>
+    </li>)}</ol>
+  </details>
+}
+
+function DevelopmentReview({assessment}){
+  const {goal,outcome,gaps,next,changes,tests,fingerprint,eligible}=assessment
+  return <section className="rv-assessment" aria-label="开发验收">
+    <h3 className={eligible?'':'warning'}>{outcome}</h3>
+    <GoalScope goal={goal}/>
+    {fingerprint&&<small>变更指纹 · {fingerprint}</small>}
+    {!!changes?.length&&<FileChanges changes={changes}/>}
+    {tests&&<TestRuns tests={tests}/>}
+    {!!gaps?.length&&<div className="rv-gaps"><strong>缺口</strong>
+      <ul>{gaps.map((gap,i)=><li key={i}>{gap}</li>)}</ul>
+    </div>}
+    {next&&<div><strong>下一步</strong>　{next}</div>}
+  </section>
+}
 const limit=170*1024
 async function imageBytes(file,max=limit){
   if(!['image/jpeg','image/png'].includes(file.type)||file.size>20*1024*1024)throw Error('请选择 20 MB 内的 PNG 或 JPEG')
@@ -107,7 +155,8 @@ function Facts({record,task,Sheet}){
     {sounds.map((f,i)=><div key={i}>WAV · {f.name} · {f.spec.durationMs} ms · 峰值 {f.peakDb} dBFS</div>)}
     {record.legacy&&<p>旧版任务没有完整的运行快照，请补充可核对的依据。</p>}
     {!!unpaired?.length&&<p className="warning">资源与 .meta 不成对，请修复后复验 · {unpaired.join('、')}</p>}
-    {!!skipped&&<p className="warning">{skipped} 个文件未能跟踪，请人工核对。</p>}
+    {!!skipped&&<p className="warning">{record.assessment?'文件事件中有 '+skipped+' 项未跟踪，实际变化请查看上方磁盘核对结果。':
+      skipped+' 个文件未能跟踪，请人工核对。'}</p>}
     {!!(record.knowledge.length||record.tracked.length)&&<details>
       <summary>版本依据 {record.revision!==undefined&&'· 索引 v'+record.revision} · {record.knowledge.length} 条知识 · {record.tracked.length} 个文件</summary>
       {record.knowledge.map(k=><div key={k.id}>{k.title} · {k.id} · {k.hash.slice(0,12)}
@@ -143,7 +192,11 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
   const items=draft?.items||record?.items||[]
   const filled=record?.criteria.every((_,i)=>items[i]?.status&&items[i]?.evidence?.trim())
   const allPass=filled&&items.every(i=>i.status==='pass')
-  const failedTests=record?.files.some(f=>f.summary&&!f.summary.passedAll)
+  // The server includes retained failures, matching retests and linked members.
+  // An individual attachment may belong to an older run.
+  const blocked=record?.assessment&&!record.assessment.eligible
+  const failedTests=record?.assessment?record.assessment.tests?.status==='failed':
+    record?.files.some(f=>f.summary&&!f.summary.passedAll)
   useEffect(()=>{
     if(!visible||busy)return
     let active=true
@@ -155,13 +208,16 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
       fail('')
     }).catch(e=>{if(active)fail(e.message)})
     return ()=>{active=false}
-  },[task.id,visible])
+  },[task.id,visible,task.outcome,task.verdict])
   // The long dispatch summary can leave the tab below the fold. Wait for
   // the form to have a height, without jumping on edits or poll refreshes.
   useLayoutEffect(()=>{
     if(visible&&(record||error))output.current?.scrollIntoView({block:'start'})
   },[visible,!!(record||error)])
-  useEffect(()=>{if(record)observe(record.verdict)},[record?.verdict])
+  useEffect(()=>{
+    if(!visible&&task.assessment)observe(task.verdict)
+    else if(record)observe(record.verdict)
+  },[record?.verdict,visible,task.verdict])
   async function run(action,payload={}){
     if(busy)return
     lock(true);fail('');report('')
@@ -171,7 +227,9 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
         download(new Blob([markdown],{type:'text/markdown;charset=utf-8'}),'验收报告-'+task.id.slice(0,8)+'.md')
         return
       }
-      const revision=draft?await editor.flush():undefined
+      // Rechecking may follow a completed editor job. A pending edit must
+      // then be saved against the refreshed evidence, not the old version.
+      const revision=draft&&action!=='get'?await editor.flush():undefined
       const input=typeof payload==='function'?await payload():payload
       const updated=await call(action,action==='review'?{...input,draftRevision:revision}:input)
       put(updated)
@@ -181,13 +239,14 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
       }else if(draft){
         const next=action==='select'||conflict?draft.items.map(item=>item?.status==='pass'?{...item,status:''}:item):draft.items
         edit({...draft,items:next,version:updated.version},{recheck:true})
+        await editor.flush()
       }
       if(action==='select')report((updated.selection?'已保存最终版本。':'已清除选定。')+(draft?'请复查当前验收草稿。':'仍需人工验收。'))
       if(action==='get'){
         refreshMedia(n=>n+1)
         if(draft)report('已核对最新记录，保留已填内容，请复查后提交。')
       }
-      if(updated.verdict!=='stale')changed(updated.verdict)
+      if(updated.verdict!=='stale'||updated.assessment)changed(updated.verdict)
     }catch(e){fail(e.message)}finally{lock(false)}
   }
   function useSuggestions(){
@@ -195,6 +254,7 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
       const row=task.dispatch.tasks[i],old=items[i]
       if(!row||old?.status||old?.evidence)return old||{status:'',evidence:''}
       const check=record.delivery?.confirmed&&record.delivery.checks.find(c=>c.role===row.role)
+      if(row.decision==='pass'&&blocked)return {status:'insufficient',evidence:record.assessment.outcome}
       if(row.decision==='pass'&&check&&check.status!=='current')return {status:'insufficient',evidence:check.label+' · '+check.reason}
       return {status:row.decision,evidence:row.evidence}
     })
@@ -214,14 +274,17 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
   if(!record)return <div className="wf-review"><p>{error||'正在核对交付依据…'}</p>
     {error&&<button className="link" onClick={()=>run('get')}>重新加载</button>}</div>
   const verdict=record.verdict
+  const attachmentLimit=task.goal?.kind==='implementation'?15:5
+  const attachmentsDisabled=busy||conflict||record.files.length>=attachmentLimit
   return <div className="wf-review wf-form">
     <div className="between wf-title">
-      <strong className={'wf-state '+verdict}><ClipboardCheck/>{verdictNames[verdict]}</strong>
+      <strong className={'wf-state '+verdict}><ClipboardCheck/>{record.assessment&&'人工验收 · '}{verdictNames[verdict]}</strong>
       <div className="row">
         <button className="link" disabled={busy} title="重新读取已保存的验收记录和最新引用" onClick={()=>run('get')}><RefreshCw/>重新核对</button>
         <button className="link" disabled={busy} onClick={()=>run('report')}><Download/>导出报告</button>
       </div>
     </div>
+    {record.assessment&&<DevelopmentReview assessment={record.assessment}/>}
     {!!record.dispatchIssues?.length&&<div className="notice warning" role="alert"><TriangleAlert/><span>以下派发任务需处理，暂时无法确认通过。{record.dispatchIssues.join(' / ')}</span></div>}
     {record.stale.length>0&&<div role="alert" className="notice warning"><TriangleAlert/>任务依据已改变，需重新执行后复验 · {record.stale.join('，')}</div>}
     {visible&&(data&&task.dispatch?.phase==='complete'
@@ -231,15 +294,16 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
     {data&&<ReviewMemory key={'memory-'+record.version} task={task} record={record} go={go}/>}
     <Facts task={task} Sheet={Sheet} record={record}/>
     {data&&task.path&&<EditorVerification key={task.id} task={task} record={record} share={share} unity={data.unity}
-      disabled={busy||conflict||record.files.length>=5} refresh={()=>run('get')}/>}
+      disabled={attachmentsDisabled} flushDraft={editor.flush} refresh={()=>run('get')}/>}
     <div className="between wf-files-title">
-      <strong>验收附件 · {record.files.length} / 5</strong>
+      <strong>验收附件 · {record.files.length} / {attachmentLimit}</strong>
       <div className="wf-actions">
-        <label className="wf-upload"><Camera/>添加截图<input type="file" aria-label="添加截图" accept="image/png,image/jpeg" disabled={busy||conflict||record.files.length>=5} onChange={e=>attach(e,'image')}/></label>
-        <label className="wf-upload"><FileCheck2/>导入测试 XML<input type="file" aria-label="导入测试 XML" accept=".xml" disabled={busy||conflict||record.files.length>=5} onChange={e=>attach(e,'nunit')}/></label>
+        <label className="wf-upload"><Camera/>添加截图<input type="file" aria-label="添加截图" accept="image/png,image/jpeg" disabled={attachmentsDisabled} onChange={e=>attach(e,'image')}/></label>
+        <label className="wf-upload"><FileCheck2/>导入测试 XML<input type="file" aria-label="导入测试 XML" accept=".xml" disabled={attachmentsDisabled} onChange={e=>attach(e,'nunit')}/></label>
       </div>
     </div>
     <small>截图过大时保存压缩预览。支持 170 KiB 内的 Unity Test Runner / NUnit 3 报告。更换附件后需重新验收。</small>
+    {task.goal?.kind==='implementation'&&<small className="rv-reference">手动导入的 XML 仅供参考。请通过上方「Unity 编辑器验证」补齐必测项。移除附件会保留测试记录。</small>}
     {(task.dispatched||task.dispatch?.approvedAt)&&<label className="dp-share">
       <input type="checkbox" aria-label="共享新附件" checked={share} disabled={busy} onChange={e=>allowShare(e.target.checked)}/>
       允许主控和直接依赖本任务的 Agent 在后续汇总或执行时读取新添加的附件
@@ -257,7 +321,7 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
     <DraftStatus editor={editor} state={progress} disabled={busy}
       discard={async()=>{await editor.discard();fail('');report('')}}/>
     {task.dispatch?.phase==='complete'&&<div className="dp-suggestions">
-      <small>主控建议只填入空白项，不会覆盖已填写的结论或证据。</small>
+      <small>主控建议只填入空白项。{blocked?'开发验收仍有缺口，通过建议会标为证据不足。':'不会覆盖已填写的结论或证据。'}</small>
       <button className="link" disabled={busy||conflict} onClick={useSuggestions}>带入主控建议</button>
     </div>}
     <fieldset disabled={busy||conflict}>
@@ -271,7 +335,7 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
               <option value="">选择结论</option>
               {Object.entries(decisions).map(([key,label])=><option value={key} key={key}>{label}</option>)}
             </select></div>
-          {suggestion&&<p className="dp-note">主控建议 · {decisions[suggestion.decision]} · {suggestion.evidence}</p>}
+          {suggestion&&<p className="dp-note">{record.assessment&&'运行结束时的'}主控建议 · {decisions[suggestion.decision]} · {suggestion.evidence}</p>}
           {delivery&&<div className="dp-evidence">
             {delivery.commands&&<small>本地命令 {delivery.commands.total} 次 · 失败或无成功退出码 {delivery.commands.failed} 次</small>}
             {!!delivery.sounds&&<small>音效 {delivery.sounds} 个</small>}
@@ -292,15 +356,17 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
     {notice&&<p role="status" className="notice"><Check/>{notice}</p>}
     {error&&<p role="alert" className="notice warning">{error}</p>}
     <div className="wf-actions wf-submit">
-      {['stale','changes','insufficient'].includes(verdict)&&!task.local&&!task.parent&&
+      {(blocked||['stale','changes','insufficient'].includes(verdict))&&!task.local&&!task.parent&&
         <button className="link" onClick={()=>retry(record)}>{task.dispatch?'重新拆解':'带入新任务'}</button>}
       <button className="outline" disabled={!filled||allPass||busy||conflict} onClick={()=>run('review',{items,decision:'return'})}>记录退回</button>
-      <button className="primary" disabled={!allPass||conflict||failedTests||!!record.automated.unpaired?.length||!!record.dispatchIssues?.length||!!record.stale.length||busy||(!draft&&verdict==='accepted')}
+      <button className="primary" disabled={!allPass||blocked||conflict||failedTests||!!record.automated.unpaired?.length||!!record.dispatchIssues?.length||!!record.stale.length||busy||(!draft&&verdict==='accepted')}
         onClick={()=>run('review',{items,decision:'accept'})}><Check/>确认验收</button>
     </div>
     {!!record.history.length&&<details className="wf-past"><summary>验收历史 · {record.history.length}</summary>
       {record.history.slice().reverse().map((h,i)=><div key={i}>
         <strong>{new Date(h.at).toLocaleString('zh-CN')} · {verdictNames[h.verdict]}</strong>
+        {h.fingerprint&&<p>当时的变更指纹 · {h.fingerprint}</p>}
+        {h.tests?.map((run,j)=><p key={j}>运行编号 {run.runId} · 来源任务 {run.taskId} · {run.sha256}</p>)}
         {h.items.map((item,k)=><p key={k}>{k+1}. {decisions[item.status]} · {item.evidence}</p>)}
       </div>)}</details>}
   </div>

@@ -5,6 +5,22 @@ import {specialties} from '../app-src/specialties.mjs'
 import {gameWorkflows} from '../plugins/unity-agent-studio/lib/game-workflows.mjs'
 import {criteriaFor} from '../plugins/unity-agent-studio/lib/acceptance.mjs'
 
+test('producer preserves the requested delivery before adding read-only planning or specialist guidance',()=>{
+  for(const mode of ['quick','full']){
+    for(const [goal,kind] of [
+      ['当前项目需要重新整理下，2048 玩法可以删除，一点不留，保留茶肆与共享功能','implementation'],
+      ['先梳理再实施删除 2048 玩法','implementation'],
+      ['只出删除方案，不修改文件','report']
+    ]){
+      const plan=recommend({mode,goal},true)
+      assert.equal(plan.kind,kind,mode+' · '+goal)
+      assert.equal(plan.original,goal)
+      assert.ok(plan.prompt.startsWith(goal))
+      assert.ok(!plan.writable&&!plan.access)
+    }
+  }
+})
+
 test('automatic choices distinguish a narrow change, a known production workflow and an open project',()=>{
   const auto=goal=>recommend({goal},true)
   const combat=auto('优化近战攻击的打击感')

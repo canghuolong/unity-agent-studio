@@ -4,6 +4,7 @@ import {referenceLabel} from './references.mjs'
 import {reviewPreviews} from './preview.mjs'
 import {randomUUID} from 'node:crypto'
 import {digest,parseAttachment,trackFiles,changedFiles} from './evidence.mjs'
+import {implementationLog,assessDevelopment,developmentReport,implementing,reviewedRuns} from './development.mjs'
 
 const labels={pending:'待验收',accepted:'验收通过',changes:'需修改',insufficient:'证据不足',stale:'需复验',
   pass:'通过',fail:'未通过'}
@@ -66,10 +67,12 @@ function evaluate(state,p) {
   const verdict=items.some(e=>e.status==='fail')?'changes':items.some(e=>e.status==='insufficient')?'insufficient':'accepted'
   if(verdict==='accepted'){
     if(p.decision!=='accept')throw Error('请明确确认验收')
+    if(state.assessment&&!state.assessment.eligible)
+      throw Error([state.assessment.outcome,...state.assessment.gaps].join(' · ').slice(0,1200))
     if(state.dispatchIssues?.length)throw Error('派发任务尚未满足验收条件 · '+state.dispatchIssues.join('，'))
     if(state.stale.length)throw Error('任务依据已变化，请基于最新内容重新执行并复验')
     if(state.automated.unpaired?.length)throw Error('资源与 .meta 不成对，请修复后复验')
-    if(state.files.some(f=>f.kind==='nunit'&&!f.summary.passedAll))throw Error('测试未全部通过，请补充通过的测试报告后再验收')
+    if(!state.assessment&&state.files.some(f=>f.kind==='nunit'&&!f.summary.passedAll))throw Error('测试未全部通过，请补充通过的测试报告后再验收')
   }else if(p.decision!=='return')throw Error('未全部通过，请记录退回意见')
   return {verdict,items}
 }
@@ -111,9 +114,11 @@ function report(t,r) {
   if(t.profile?.access)lines.push('- 执行权限 '+({full:'完全权限',write:'工作区写入',read:'只读项目',isolated:'独立目录'}[t.profile.access]||'未知'))
   if(t.peer)lines.push('- 同图独立核对任务 '+t.peer.id)
   if(r.legacy)lines.push('- 历史任务缺少运行时快照')
+  lines.push(...developmentReport(r.assessment))
   if(r.stale.length)lines.push('- 需复验的内容 '+r.stale.join('，'))
   if(t.dispatch?.phase==='complete'){
     lines.push('','## 主控派发与验收建议','','- 审核派发时间 '+new Date(t.dispatch.approvedAt).toISOString())
+    if(r.assessment)lines.push('- 以下为运行结束时的记录，当前结论见开发验收。')
     if(t.dispatch.recheckOf)lines.push('- 重新汇总自 '+t.dispatch.recheckOf+' · 沿用原成员任务，未重复派发')
     for(const item of t.handoff?.items||[]){
       lines.push('- '+item.id+' · '+item.name+' · '+item.bytes+' 字节 · '+item.sha256+
@@ -172,6 +177,8 @@ function report(t,r) {
     lines.push('- '+new Date(h.at).toISOString()+' · '+labels[h.verdict])
     h.items.forEach((item,i)=>lines.push('  - '+(i+1)+' · '+labels[item.status]+' · '+item.evidence))
     if(h.selection)lines.push('  - 当时选定的组合 '+h.selection.hash,...selectionLines(h.selection))
+    if(h.fingerprint)lines.push('  - 人工核对时的变更指纹 '+h.fingerprint)
+    for(const run of h.tests||[])lines.push('  - 测试 '+run.runId+' · 任务 '+run.taskId+' · '+run.sha256)
     for(const sha of h.attachments)lines.push('  - 附件 '+sha)
   }
   return lines.join('\n').replaceAll('<','&lt;').replaceAll('>','&gt;')+'\n'
@@ -188,8 +195,34 @@ export function createAcceptance(db,documents,services){
   const attach=db.prepare('INSERT INTO review_files VALUES(?,?,?)')
   const detach=db.prepare('DELETE FROM review_files WHERE id=? AND task=?')
   const lookupFile=db.prepare('SELECT content FROM review_files WHERE id=? AND task=?')
+  const implementation=implementationLog(db)
+  const recordFor=id=>JSON.parse(lookup.get(id)?.body||'null')
+  function proofs(taskId,record){
+    if(!record)return []
+    const current=record.files.filter(f=>f.kind==='nunit').map(f=>{
+      const bytes=lookupFile.get(f.id,taskId)?.content
+      return {...f,taskId,invalid:!bytes||digest(bytes)!==f.sha256}
+    })
+    return [...(record.removedTests||[]).map(f=>({...f,taskId,detached:true})),...current]
+  }
+  function assess(t,state,scans){
+    const a=assessDevelopment(t,state,{detail:services?.detail,versions:services?.versions,read:implementation.read,recordFor,proofs,scans})
+    if(!a)return state
+    state.assessment=a
+    if(state.delivery){
+      const {status,total,gaps}=a.tests
+      state.delivery.unity=status==='passed'?
+        {status:'recorded',label:'当前版本必测已通过',reason:'已核对同一版本及范围的 '+total+' 项 Unity 测试。资源绑定等条件需人工核实。'}:
+        {status:status==='failed'?'failed':'required',label:status==='failed'?'Unity 测试失败':'Unity 必测待验证',
+          reason:gaps.join('，')||a.next}
+    }
+    if(a.stale||!a.eligible&&state.verdict==='accepted')state.verdict='stale'
+    else if(state.verdict==='accepted'&&!a.accepted)state.verdict='pending'
+    return state
+  }
   function capture(t,info){
     const record=initial(t,info)
+    if(implementing(t)&&t.dispatch?.recheckOf)record.selectionEpoch=recordFor(t.dispatch.recheckOf)?.selectionEpoch
     if(info?.selection&&t.dispatch?.phase==='complete')record.selection=info.selection
     if(info?.visual){
       // Each task owns its own immutable copy, even for a paired check.
@@ -228,12 +261,13 @@ export function createAcceptance(db,documents,services){
       if(state.stale.length)issues.push(prefix+'证据已变化，请复验')
       else if(state.verdict==='changes'||state.verdict==='insufficient')issues.push(prefix+labels[state.verdict])
       if(state.automated.unpaired?.length)issues.push(prefix+'资源与 .meta 不成对')
-      if(state.files.some(f=>f.kind==='nunit'&&!f.summary.passedAll))issues.push(prefix+'测试未全部通过')
+      if(!implementing(t)&&state.files.some(f=>f.kind==='nunit'&&!f.summary.passedAll))issues.push(prefix+'测试未全部通过')
     }
     return {dispatchIssues:issues,deliveries}
   }
-  function dispatch(action,t,p,save,editorProof){
-    if(t.status!=='done')throw Error('只能验收已完成的任务')
+  function dispatch(action,t,p,save,editorProof,scans){
+    if(t.status!=='done'&&!(implementing(t)&&['failed','stopped'].includes(t.status)&&
+      ['acceptance.get','acceptance.report'].includes(action)))throw Error('只能验收已完成的任务')
     if(action==='acceptance.previews'){
       if(Object.keys(p).some(k=>k!=='path'&&k!=='id'))throw Error('预览参数无效')
       return reviewPreviews(db,t,lookup)
@@ -264,7 +298,7 @@ export function createAcceptance(db,documents,services){
         }
         if(state.dispatchIssues.length&&state.verdict==='accepted')state.verdict='stale'
       }
-      return state
+      return assess(t,state,scans)
     }
     if(action==='acceptance.get')return view()
     if(action==='acceptance.report')return {markdown:report(t,view())}
@@ -280,16 +314,22 @@ export function createAcceptance(db,documents,services){
       if(action==='acceptance.select'){
         if(!batch)throw Error('仅可选定已完成的主控派发交付')
         delivery.select(t,record,p)
+        if(implementing(t))record.selectionEpoch=randomUUID()
       }else if(action==='acceptance.review'){
-        const result=evaluate(view(),p)
+        const current=view()
+        const result=evaluate(current,p)
         services?.consumeReview?.(t,p)
         Object.assign(record,result)
         record.history.push({...result,at:Date.now(),attachments:record.files.map(f=>f.sha256),
+          ...(current.assessment&&{fingerprint:current.assessment.fingerprint,
+            tests:reviewedRuns(current.assessment.tests)}),
           ...(record.selection&&{selection:record.selection})})
         if(record.history.length>30)record.history.shift()
       }else if(action==='acceptance.attach'){
-        if(record.files.length>=5)throw Error('每项任务最多添加 5 份证据')
+        const limit=implementing(t)?15:5
+        if(record.files.length>=limit)throw Error('每项任务最多添加 '+limit+' 份证据')
         const {meta,bytes}=parseAttachment(p)
+        if(meta.kind==='nunit')meta.at=Date.now()
         if(editorProof){
           meta.editor=editorProof
           if(view().delivery?.confirmed){
@@ -306,6 +346,10 @@ export function createAcceptance(db,documents,services){
         const removed=record.files.find(f=>f.id===p.fileId)
         if(!removed)throw Error('附件不存在')
         if(removed.supplied)throw Error('任务审图时使用的截图不能替换')
+        if(implementing(t)&&removed.kind==='nunit'){
+          record.removedTests??=[]
+          record.removedTests.push(removed)
+        }
         detach.run(p.fileId,t.id)
         record.files=record.files.filter(f=>f.id!==p.fileId)
         record.verdict='pending'
@@ -327,5 +371,5 @@ export function createAcceptance(db,documents,services){
     const {version,criteria}=row?JSON.parse(row.body):initial(t,{legacy:true})
     return {version,length:criteria.length}
   }
-  return {capture,dispatch,delivery,checklist}
+  return {capture,dispatch,delivery,checklist,implementation}
 }

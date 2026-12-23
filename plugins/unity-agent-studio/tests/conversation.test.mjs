@@ -266,7 +266,9 @@ test('reply targets extend both file warnings without pausing another agent or g
   }
   await w.send('parallel.set',{path,enabled:true})
   const flags={fullAccess:true,writable:true,branch:'feat/example',revisions}
-  const a=await start(w,'art','修改 Assets/Pickup.asset',flags)
+  const a=await start(w,'art','修改 Assets/Pickup.asset',{...flags,goal:{kind:'implementation',
+    criteria:['核对拾取资源变化'],targets:[{role:'art',action:'modify',path:'Assets/Pickup.asset'}],
+    tests:[{mode:'editmode',filter:''}]}})
   const b=await start(w,'audio','调整声音',flags)
   await tick()
   await reply(w,await detail(w,b),['Assets/Pickup.asset.meta'])

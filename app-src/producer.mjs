@@ -1,4 +1,5 @@
 import {gameWorkflows} from '../plugins/unity-agent-studio/lib/game-workflows.mjs'
+import {inferKind} from '../plugins/unity-agent-studio/lib/goals.mjs'
 import {specialties,matchSpecialties} from './specialties.mjs'
 import {tuningSpec} from './tuning.mjs'
 
@@ -96,12 +97,15 @@ export function recommend({goal='',mode='auto',scene,specialty,tuning},attached)
     adjustment||focused||soundOnly||match?.id==='tuning'?'quick':
     example?'standard':direction&&!/系统|整套/.test(intent)?'quick':'standard'
   const active=mode==='auto'?auto:mode
-  const base={active,scene:match,matches,error}
+  // Classify the user's request before appending any planning or role advice.
+  const kind=inferKind(request)
+  const base={active,scene:match,matches,error,original:request,kind}
   if(active==='quick'){
     const specific=soundOnly?matchSpecialties(intent,'audio')[0]:numeric?byId('gameplay'):direction
     const person=byId(specialty)||byId(selected?.direction)||specific||byId(match?.direction)||byId('technical')
     const brief=card?'先定位实际读取位置，给出单项改动与回退步骤。':person.brief
-    const prompt=[request,'本次专业方向 · '+person.name,brief,'仅处理本次目标，列出验证依据和未实测项。'].join('\n')
+    const prompt=[request,'本次专业方向 · '+person.name,brief,
+      kind==='implementation'?'在批准范围内实际修改项目，逐项报告变更和必测结果。':'仅处理本次目标，列出验证依据和未实测项。'].join('\n')
     return {...base,route:person.role,person,brief,prompt,calls:1,criteria:card?.criteria||person.criteria,
       reason:specialty?'按指定方向处理，保留当前角色配置。':card||numeric?'单项调参，先核对目标值和回退方法。':
         match||direction?'由「'+person.name+'」处理本次需求，核对交付和验证依据。':'没有明确匹配，建议先核对技术约束，也可指定其他方向。'}
@@ -120,7 +124,8 @@ export function recommend({goal='',mode='auto',scene,specialty,tuning},attached)
     !attached?'独立空间不能套用项目模板，建议主控先拆解。':
     '模板只接收 300 字内的单行目标，改用主控拆解以保留原文。'
   const prompt=[request,conflict?'遵守上述排除要求，不安排对应工作。':example?'参考场景 · '+example.name:'',
-    full?'先明确需求边界、分工、依赖和验收标准，规划实现、整合、回归验证及回退方式。':
+    kind==='implementation'?'规划时保留负责实际修改的成员，明确文件目标、验收条件、必测范围与回退方式。':
+    full?'先明确需求边界、分工、依赖和验收标准，保留本次交付类型及限制。':
       '按需求选择必要角色，一般安排 2 至 4 人，给出交付物、依赖和关键验收条件。'].filter(Boolean).join('\n')
   return {...base,route:'plan',reason,prompt,criteria:card?.criteria||[
     '交付与原目标和范围逐项对应，能定位实际结果或待完成项。',

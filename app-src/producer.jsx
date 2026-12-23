@@ -5,6 +5,7 @@ import {nameOf,dependencyLevels} from '../plugins/unity-agent-studio/lib/dispatc
 import {rpc} from './bridge'
 import {matchSpecialties,specialties} from './specialties.mjs'
 import {modes,scenes,recommend} from './producer.mjs'
+import {kindLabels} from './goal'
 import {TuningCard} from './tuning'
 import {openDraft,useDraft,DraftStatus} from './drafts'
 import {SkillSuggestions} from './library'
@@ -73,6 +74,8 @@ function Preview({plan,Icon,data}){
     <div aria-live="polite">
       <h2>{workflow?.name||person?.name||'主控拆解'}</h2>
       <p>{reason}</p>
+      <p>交付类型 · {kindLabels[plan.kind]}{plan.kind==='implementation'&&
+        (person?'。在新任务中核对写入权限，填写目标文件和必测项。':'。派发前请确认实施人、写入权限、目标文件和必测项。')}</p>
     </div>
     {workflow?<div className="pr-stages">{dependencyLevels(workflow.tasks).map((level,i)=>
       <div key={i}><small>{i+1}</small>{level.map(({role})=>

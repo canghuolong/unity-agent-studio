@@ -18,7 +18,28 @@
 .dp-heading .status,.dp-confirm .dp-row small,.dp-progress>.dp-row small,.dp-row select,.dp-state,.dp-wave{margin-left:auto}
 .dp-heading h3{margin-top:12px;white-space:pre-wrap}
 .dp-heading .parallel-bar{margin:12px 0 4px}
-.dp-heading>small,.dp-original{font-size:12px;color:var(--dim)}
+.dp-heading>small{font-size:12px;color:var(--dim)}
+fieldset.dp-heading{margin:0;min-inline-size:0}
+.dp-goal-summary,.dp-goal{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;font-size:13px;overflow-wrap:anywhere}
+.dp-goal-summary{gap:3px;padding:10px 12px;background:var(--bg);border-radius:9px;margin:12px 0;color:var(--dim)}
+.dp-goal-summary strong{color:var(--ink)}
+.dp-goal-item{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:var(--bg);border-radius:10px;padding:9px}
+.dp-goal-item>.dp-row{width:100%}
+.dp-goal .dp-row>.option,.dp-goal-item .icon{margin-left:auto}
+.dp-goal-item :is(input,select){min-width:0}
+.dp-goal .dp-goal-item select{margin:0}
+.dp-goal-item input,.dp-goal label textarea{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:7px 10px;font-size:13px}
+.dp-goal-item input{flex:1 1 220px;width:100%}
+.dp-absent{display:flex;align-items:center;flex:1 1 240px;gap:8px;font-size:12px;color:var(--dim);white-space:nowrap}
+.dp-absent input{flex-basis:0}
+.dp-goal-item.dp-row input{flex-basis:100px}
+.dp-goal label textarea{margin:5px 0}
+.dp-goal label textarea:focus{outline:1px solid var(--purple)}
+.dp-goal-item .icon{width:28px;height:28px}
+.dp-goal-item .icon svg{width:15px;height:15px}
+.dp-goal-item .icon:hover{color:var(--danger)}
+.dp-history-note{display:block;padding:15px 24px 0}
+.output>.dp-disk{margin:14px}
 .dp-editor{margin:0;padding:0 22px;min-inline-size:0}
 .dp-assignment{padding:16px 0}
 .dp-assignment+.dp-assignment,.dp-add,.dp-progress{border-top:1px solid var(--line)}

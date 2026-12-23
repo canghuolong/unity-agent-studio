@@ -6,6 +6,7 @@ import {DeliverySummary,FinalVersions} from './delivery'
 import {stopSounds} from './sound'
 import {DraftStatus,openDraft,useDraft} from './drafts'
 import {accessChoices,nameOf,reworkInputs} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {GoalSummary} from './goal'
 
 const labels={read:'只读项目',write:'项目写入',full:'完全权限',isolated:'独立目录'}
 const kind={keep:'保留',revise:'修改',retest:'复验'}
@@ -14,6 +15,17 @@ const grant=data=>({
   branch:data.project?.git?.branch,parallel:data.parallelFullAccess,contextToken:data.context?.token,
   revisions:Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision]))
 })
+
+export function GoalScope({goal}){
+  if(!goal)return null
+  return <div className="rv-scope">
+    <div><strong>原始要求</strong>　{goal.original}</div>
+    {goal.targets.length>10?<details>
+      <summary>核对 {goal.targets.length} 项范围及 {goal.tests.length} 项必测要求</summary>
+      <GoalSummary goal={goal}/>
+    </details>:<GoalSummary goal={goal}/>}
+  </div>
+}
 
 function Comparison({path,items,current,go,sourceTask,revise}){
   const list=items.filter(i=>i.status==='done')
@@ -45,6 +57,7 @@ function Comparison({path,items,current,go,sourceTask,revise}){
         </div>
         {!task&&!error&&<small>正在读取交付…</small>}
         {task&&<>
+          {task.outcome&&<strong className="rv-outcome">{task.outcome}</strong>}
           <ReviewMedia task={task} key={task.id} compareWith={other} revise={revise}/>
           {record.tasks.map(row=>{
             const same=other?.dispatch.tasks.some(r=>r.id===row.id)
@@ -54,10 +67,10 @@ function Comparison({path,items,current,go,sourceTask,revise}){
                 {row.status==='done'&&row.role!=='audio'&&<button type="button" className="link" onClick={()=>revise(task,row.role)}>仅改{ nameOf(row.role) }</button>}
                 <button type="button" className="link" onClick={()=>go(row.role,row.id)}>原任务<ArrowUpRight/></button></div>
               {row.feedback&&<p>{row.feedback}</p>}
-              <p>{task.dispatch.tasks.find(r=>r.role===row.role)?.evidence}</p>
+              <p>{task.outcome&&'运行结束时的主控建议 · '}{task.dispatch.tasks.find(r=>r.role===row.role)?.evidence}</p>
             </div>
           })}
-          <details><summary>完整汇总</summary><p>{task.result}</p></details>
+          <details><summary>{task.outcome&&'运行结束时的'}完整汇总</summary><p>{task.result}</p></details>
         </>}
       </div>
     })}
@@ -115,8 +128,9 @@ function initialRework({task,data,history,draft,source,linked}){
     const role=row.role,agent=data.agents[role],retry=row.status!=='done'
     const item=draft?.items?.[i],suggest=item?.status&&item.status!=='pass'
     const chosen=history.selection?.picks.find(p=>p.role===role)
+    const full=!retry&&agent?.access==='full'&&(task.goal?.kind!=='implementation'||row.access==='full')
     const r={role,action:'keep',sourceId:chosen?.taskId||row.id,feedback:'',
-      access:agent?.access==='isolated'?'isolated':!retry&&agent?.access==='full'?'full':'read',
+      access:agent?.access==='isolated'?'isolated':full?'full':'read',
       ...(role==='audio'&&{renderAudio:true,clipIndex:String(chosen?.clipIndex??''),refineOnly:false})}
     if(linked){
       const next=linked.find(s=>s.role===role)
@@ -195,6 +209,11 @@ function ReworkForm(props){
     }catch(e){fail(e.message);lock(false)}
   }
   return <div className="rw-form">
+    {task.goal?.kind==='implementation'&&<div className="rw-source">
+      <strong>{task.outcome||'本轮沿用原始目标'}</strong>
+      <GoalScope goal={task.goal}/>
+      <p>返工后请核对变更指纹。复验意见无法代替当前版本的必测结果。</p>
+    </div>}
     <DraftStatus editor={editor} state={progress} disabled={busy} recheck={recheck} reload={reload}
       discard={async()=>{await editor.discard();close()}}/>
     {props.existing&&<small>已恢复之前的返工草稿。要改用新来源，请先核对并放弃此草稿，再重新选择。</small>}

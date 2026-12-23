@@ -4,6 +4,9 @@ import {setImmediate as tick} from 'node:timers/promises'
 import {join} from 'node:path'
 import {workspace} from './workspace.mjs'
 
+const modify=(role,path)=>({goal:{kind:'implementation',criteria:['核对资源改动与配套文件'],
+  targets:[{role,action:'modify',path}],tests:[{mode:'editmode',filter:''}]}})
+
 // Keep the real scheduler, task history and permissions. Only replace the model
 // so the test controls which tasks are still running when a new one arrives.
 async function fixture(t,overrides={}){
@@ -115,9 +118,9 @@ test('workspace writes, teams, duplicate roles and visual review capacity remain
 test('same target in prompts and paired .meta warn both running writers without blocking or changing permissions',async t=>{
   const w=await fixture(t)
   await w.set(true)
-  const first=await w.start('art','调整 `Assets/UI/拾取 Icon.png`')
+  const first=await w.start('art','调整 `Assets/UI/拾取 Icon.png`',modify('art','Assets/UI/拾取 Icon.png'))
   const second=await w.start('audio','检查 "assets\\UI\\拾取 Icon.png.meta"')
-  const third=await w.start('design','修改 Assets/Other/Icon.png')
+  const third=await w.start('design','修改 Assets/Other/Icon.png',modify('design','Assets/Other/Icon.png'))
   await tick()
   assert.equal(w.calls.length,3)
   for(const [job,other] of [[first,'audio'],[second,'art']]){
@@ -170,7 +173,7 @@ test('live file reports update both tasks even after disabling and handle late, 
 test('diff-only updates and Chinese text expose shared paths but never raw patch bodies',async t=>{
   const w=await fixture(t)
   await w.set(true)
-  const art=await w.start('art','请修改Assets/Art/按钮.prefab的颜色。')
+  const art=await w.start('art','请修改Assets/Art/按钮.prefab的颜色。',modify('art','Assets/Art/按钮.prefab'))
   await tick()
   const other=await w.start('design','处理布局')
   await tick()
@@ -208,10 +211,10 @@ test('an overlapping task remembers both turns when the same peer role is reused
   const w=await fixture(t)
   await w.set(true)
   const a=await w.start('art')
-  const b=await w.start('design','修改 Assets/First.prefab')
+  const b=await w.start('design','修改 Assets/First.prefab',modify('design','Assets/First.prefab'))
   await tick()
   await w.stop(b)
-  const next=await w.start('design','修改 Assets/Next.prefab')
+  const next=await w.start('design','修改 Assets/Next.prefab',modify('design','Assets/Next.prefab'))
   await tick()
   w.calls[0].onEvent({type:'files',paths:['Assets/First.prefab','Assets/Next.prefab']})
   assert.deepEqual((await w.detail(a)).conflicts.map(c=>c.path).sort(),['Assets/First.prefab','Assets/Next.prefab'])

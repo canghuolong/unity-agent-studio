@@ -48,3 +48,21 @@
 .rv-take{flex-wrap:wrap;gap:5px}
 .rv-take .sfx-origin{display:inline-block;margin-left:7px;padding:2px 6px;border-radius:5px;font-size:12px;font-weight:500;color:var(--purple);background:color-mix(in srgb,var(--purple) 10%,transparent)}
 .sfx-proof{display:block;margin-top:7px;overflow-wrap:anywhere}
+
+.rv-outcome{display:block;color:var(--purple);font-weight:600;overflow-wrap:anywhere}
+.task>.rv-outcome{margin-top:12px;font-size:14px}
+.rv-assessment,.rv-scope{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.rv-assessment{gap:9px;padding:14px 16px;margin:14px 0;border-radius:12px;background:var(--bg);border:1px solid var(--line);line-height:1.75;font-size:13px}
+.rv-assessment,.rv-scope,.rv-required .option,.rv-assessment summary{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.rv-assessment summary{cursor:pointer;color:var(--purple);font-weight:550}
+.rv-assessment small,.rv-reference{display:block}
+.rv-assessment details{margin-top:4px}
+.rv-assessment ol,.rv-gaps ul{margin:2px 0;padding-left:1.5em}
+.rv-assessment ol li{padding-block:5px}
+.rv-assessment ol li+li{border-top:1px solid var(--line)}
+.rv-gaps strong{color:var(--danger)}
+.rv-scope>div:first-child{white-space:pre-wrap}
+.rv-scope .dp-goal-summary{margin:0;padding:0;background:none}
+.rv-page,.rv-required{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rv-page{justify-content:space-between}
+.rv-reference{margin-top:4px}

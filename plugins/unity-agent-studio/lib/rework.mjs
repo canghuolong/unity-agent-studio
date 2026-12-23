@@ -95,7 +95,7 @@ export function createVersions(db,detail){
         (input.action==='retest'?'复验要求':'本轮修改意见')+'　'+feedback].filter(Boolean).join('\n')
       workers.set(role,{history,previous:{row:source,child},prompt})
       const deps=input.action==='retest'?[...new Set([...dependsOn,...changes.filter(r=>r!==role)])]:[...dependsOn]
-      return {role,task,criterion,dependsOn:deps,action:input.action,access:input.access,feedback,
+      return {role,task,criterion,...(row.kind&&{kind:row.kind}),dependsOn:deps,action:input.action,access:input.access,feedback,
         ...(clip!==undefined&&{clipIndex:clip}),...(refine&&{refineOnly:true}),...(role==='audio'&&{renderAudio:input.renderAudio})}
     })
     if(prior.status==='done'&&!workers.size&&!rows.some((r,i)=>r.id!==original[i].id))throw Error('请选择历史交付，或至少选择一个角色返工或复验')

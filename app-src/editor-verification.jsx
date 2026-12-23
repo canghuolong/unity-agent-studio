@@ -2,6 +2,7 @@ import React,{useState,useEffect,useRef} from 'react'
 import {Camera,FlaskConical,LoaderCircle,MonitorCheck,Square} from 'lucide-react'
 import {rpc} from './bridge'
 import {download,fileBlob} from './sound'
+import {modeLabels} from './goal'
 
 const choices={
   capture:['当前播放画面','截取运行画面','只读取正在播放的 Game 视图。画面未在推进时不会保存截图。'],
@@ -9,7 +10,31 @@ const choices={
   editmode:['EditMode 测试','运行 EditMode 测试','在已打开的编辑器中执行项目 EditMode 测试。请先保存场景。'],
   playmode:['PlayMode 测试','运行 PlayMode 测试','Unity 将进入播放模式并运行项目测试。请先保存场景。']
 }
-export function EditorVerification({task,record,disabled,share,refresh,unity}){
+
+export function TestRuns({tests}){
+  const state={pending:'待验证',passed:'全部通过',failed:'需修改'}
+  return <div>
+    <strong>测试结果</strong>　{state[tests.status]||'证据不足'} · 实跑 {tests.total} 项
+    {tests.runs?.map(({summary,editor,valid,reason,detached,at,taskId,id},i)=>{
+      const time=editor?.at||at
+      return <details key={id||i}>
+        <summary>{editor?'Unity '+(modeLabels[editor.mode]||editor.mode)+' · '+(editor.filter||'全部用例'):'导入 XML'}
+          {' · '+(valid?'已关联':'仅供参考')}{detached&&' · 附件已移除'}
+          {summary&&' · 通过 '+summary.passed+' / '+summary.total+' · 失败 '+summary.failed}
+        </summary>
+        {reason&&<div>{reason}</div>}
+        {summary&&<div>共 {summary.total} 项 · 通过 {summary.passed} · 失败 {summary.failed} · 跳过 {summary.skipped} · 不确定 {summary.inconclusive}</div>}
+        {time&&<small>{editor?'实测':'上传'}时间 · {new Date(time).toLocaleString('zh-CN')}</small>}
+        {editor?.project&&<small>项目 · {editor.project}</small>}
+        {(editor?.taskId||taskId)&&<small>任务 · {editor?.taskId||taskId}</small>}
+        {editor?.fingerprint&&<small>变更指纹 · {editor.fingerprint}</small>}
+        {editor?.runId&&<small>Unity {editor.version} · 运行编号 {editor.runId}</small>}
+      </details>
+    })}
+  </div>
+}
+
+export function EditorVerification({task,record,disabled,share,flushDraft,refresh,unity}){
   const [mode,choose]=useState('capture'),[filter,edit]=useState(''),[job,setJob]=useState('')
   const [note,show]=useState(''),[error,fail]=useState(''),[starting,start]=useState(false)
   const args={id:task.id,path:task.path}
@@ -24,6 +49,7 @@ export function EditorVerification({task,record,disabled,share,refresh,unity}){
   reload.current=refresh
   const testing=mode==='editmode'||mode==='playmode'
   const active=!!job||starting
+  const required=record.assessment?.goal?.tests
   useEffect(()=>{
     if(!job)return
     let timer,live=true
@@ -46,6 +72,9 @@ export function EditorVerification({task,record,disabled,share,refresh,unity}){
     if(active||disabled)return
     start(true);fail('');show('')
     try{
+      // The editor job can attach evidence and advance the review version
+      // before a debounced draft save has reached the server.
+      await flushDraft()
       const result=await rpc('editor.verify',{...args,mode,filter:testing?filter.trim():'',share,confirmed:true,version:record.version})
       setJob(result.jobId)
     }catch(e){fail(e.message)}finally{start(false)}
@@ -56,6 +85,14 @@ export function EditorVerification({task,record,disabled,share,refresh,unity}){
   return <details className="ev-panel" ref={panel}>
     <summary><MonitorCheck/><strong>Unity 编辑器验证</strong>
       <small>{active?'验证中…':unity?.matched?'已匹配当前项目':'按项目路径匹配'}</small></summary>
+    {!!required?.length&&<>
+      <p>按必测项填入方式和筛选范围，确认后再运行。请先打开匹配的 Unity 项目并等待编译结束。</p>
+      <div className="rv-required">{required.map((test,i)=>
+        <button type="button" className="option" key={i} disabled={active}
+          onClick={()=>{choose(test.mode);edit(test.filter||'');fail('');show('')}}>
+          填入 {modeLabels[test.mode]} · {test.filter||'全部用例'}
+        </button>)}</div>
+    </>}
     <div className="ev-controls">
       <select className="wf-select" aria-label="验证方式" value={mode} disabled={active}
         onChange={e=>{choose(e.target.value);fail('');show('')}}>

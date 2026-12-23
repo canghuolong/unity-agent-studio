@@ -6,7 +6,9 @@ import {Producer,ProducerEntry,useProducerDraft} from './producer'
 import {Library,SearchButton,useLibrarySkills} from './library'
 import {Star,LibraryBig} from 'lucide-react'
 import {rpc,version} from './bridge'
-import {ReviewPanel,verdictNames} from './review'
+import {ReviewPanel,verdictNames,OutcomeLine,FileChanges} from './review'
+import {GoalSetup,GoalSummary,goalIssue,kindLabels} from './goal'
+import {explicitReadOnly,inferKind} from '../plugins/unity-agent-studio/lib/goals.mjs'
 import {Editions} from './rework'
 import {TaskSetup,InboxPage,Propose} from './workflow'
 import {AudioLines} from 'lucide-react'
@@ -33,7 +35,7 @@ const builtin={
 }
 const builtinIds=Object.keys(builtin)
 const statusOf=t=>t?.awaitingReply||t?.question?'waiting':t?.status
-const labels={review:'待审核',waiting:'等待回复',running:'运行中',done:'已完成',stopped:'已停止',failed:'失败',queued:'等待中',idle:'空闲'}
+const labels={review:'待审核',waiting:'等待回复',running:'运行中',done:'运行已结束',stopped:'已停止',failed:'失败',queued:'等待中',idle:'空闲'}
 const tabs=['工作记录','文件变更','执行结果']
 const busy=t=>t&&['running','queued'].includes(t.status)
 const time=(ts,date=false)=>new Date(ts).toLocaleString('zh-CN',{month:date?'2-digit':undefined,day:date?'2-digit':undefined,hour:'2-digit',minute:'2-digit',second:date?undefined:'2-digit',hour12:false})
@@ -78,6 +80,7 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,la
  effect(()=>{if(tab===3)remember(true)},[tab])
  const sub=all.filter(x=>x.parent===t.id)
  const content=tab===1?t.diff:tab===2?t.result||t.error:null
+ const disk=t.assessment?.changes
  return <>
  {t.peer&&<button className="link" onClick={()=>go(t.peer.role,t.peer.id)}>查看{roles[t.peer.role][0]}独立复核<ArrowUpRight/></button>}
  {t.parent&&<button className="link" onClick={()=>go('lead',t.parent)}><ChevronLeft/>{t.dispatched?'返回主控派发':'查看团队任务'}</button>}
@@ -87,6 +90,7 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,la
  {t.context&&<div className="am-snapshot">项目资料 v{t.context.revision} · {t.context.enabled} 条知识 · {t.context.hasRules?'已加载开发规范':'暂无开发规范'}</div>}
  {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''}
  {t.profile.serviceTier!==undefined&&' · 速度 '+speedLabel(t.profile.serviceTier,t.profile)} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
+ <OutcomeLine task={t}/>
  <MemoryTrace task={t} go={go}/>
  {t.question&&<button className="link chat-jump" onClick={()=>{const el=document.getElementById('chat-reply');el?.scrollIntoView({block:'nearest'});el?.querySelector('textarea')?.focus()}}>回答问题<ArrowUpRight size={15}/></button>}
  <FileWarnings task={t} roles={roles}/>
@@ -100,12 +104,18 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,la
  {!t.dispatch&&sub.length>0&&<div className="children">{sub.map(s=><button className="pill" key={s.id} onClick={()=>go(s.role,s.id)}><Status value={statusOf(s)} dot/>{roles[s.role][0]}<ArrowUpRight/></button>)}</div>}
  </section>
  {tab!==3&&!!t.audio?.length&&<AudioResults t={t} go={go} Sheet={Sheet} key={t.id}/>}
- <section ref={output} className="card output"><div className="tabs">{(finished?[...tabs,'任务验收']:tabs).map((name,i)=><button className={cls(i===tab&&'selected')} key={name} onClick={i===3?openReview:()=>setTab(i)}>{name}{i===1&&t.diff&&<b/>}</button>)}{content&&<button className="icon" title="复制内容" onClick={async()=>{try{await navigator.clipboard.writeText(content);setCopied(true);setTimeout(()=>setCopied(false),1800)}catch{window.getSelection()?.selectAllChildren(document.querySelector('.output pre'))}}}>{copied?<Check/>:<Copy/>}</button>}</div>
+ <section ref={output} className="card output"><div className="tabs">{(finished?[...tabs,'任务验收']:tabs).map((name,i)=><button className={cls(i===tab&&'selected')} key={name} onClick={i===3?openReview:()=>setTab(i)}>{name}{i===1&&(disk?disk.length>0:t.diff)&&<b/>}</button>)}{content&&<button className="icon" title="复制内容" onClick={async()=>{try{await navigator.clipboard.writeText(content);setCopied(true);setTimeout(()=>setCopied(false),1800)}catch{window.getSelection()?.selectAllChildren(document.querySelector('.output pre'))}}}>{copied?<Check/>:<Copy/>}</button>}</div>
  {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel launch={launch} data={sim?null:data} go={go} task={t} output={output} visible={tab===3} observe={observe} Sheet={Sheet} changed={changed} retry={retry}/>}</div>}
+ {tab===1&&disk&&<div className="rv-assessment dp-disk">
+   <strong>{t.assessment.outcome}</strong>
+   <FileChanges changes={disk}/>
+   {content&&<small>下方为 Agent 返回的补丁，仅供参考。实际变化以目标文件的磁盘核对结果为准。</small>}
+ </div>}
+ {tab===2&&t.assessment&&finished&&<small className="dp-history-note">运行结束时的记录 · 当前结论请查看任务验收</small>}
  {tab===3&&finished?null:tab===0?<div className="logs">{t.logs.slice().reverse().map((line,i)=><div key={i}><time>{time(line.at)}</time><i/><div className="chat-line">{line.text}
    {!sim&&!t.local&&!t.question&&(!busy(t)||t.canSteer)&&!line.text.startsWith('等待回复 · ')&&(line.commentary||/[?？]$/.test(line.text.trim()))&&
     <button className="link chat-quote" aria-label="引用工作记录并回复" onClick={()=>quote(line.text)}>回复</button>}
-   </div></div>)}</div>:content?<pre>{tab===1?content.split('\n').map((s,i)=><div key={i} className={s.startsWith('+')?'add':s.startsWith('-')?'del':''}>{s||' '}</div>):content}</pre>:<div className="empty">{tab===1?<><FileCode2/>这项任务暂无文件差异</>:<><Terminal/>{busy(t)?'执行结束后在这里查看结果':'没有返回执行结果'}</>}</div>}
+   </div></div>)}</div>:content?<pre>{tab===1?content.split('\n').map((s,i)=><div key={i} className={s.startsWith('+')?'add':s.startsWith('-')?'del':''}>{s||' '}</div>):content}</pre>:tab===1&&disk?null:<div className="empty">{tab===1?<><FileCode2/>这项任务暂无文件差异</>:<><Terminal/>{busy(t)?'执行结束后在这里查看结果':'没有返回执行结果'}</>}</div>}
  </section></>
 }
 function Project({data,close,update}){
@@ -232,18 +242,18 @@ function App(){
    window.addEventListener('keydown',search)
    return ()=>window.removeEventListener('keydown',search)
  },[!!live,demo,modal])
- function prepareTask({route:target,prompt,criteria}){
+ function prepareTask({route:target,prompt,criteria,kind,original}){
    const isPlan=target==='plan'
    const key=taskKey(isPlan?'lead':target,isPlan?'plan':'')
    const setup=settingsFor(isPlan?'plan':false,false,key)
    const previous=taskSetup[setup]
    // Applying an empty form still records its knowledge revision. Protect real
    // edits (including an explicitly empty knowledge selection), not metadata.
-   if(inputs[key]?.trim()||previous?.criteria?.length||previous?.visual||previous?.learn||
+   if(inputs[key]?.trim()||previous?.criteria?.length||previous?.goal||previous?.visual||previous?.learn||
       previous?.verifyEntries||previous?.knowledgeIds!==undefined||
       previous?.useMemory!==undefined&&previous.useMemory!==!!data.memorySettings?.recall)return false
    edit(old=>({...old,[key]:prompt}))
-   setSetup(old=>({...old,[setup]:{criteria,lines:criteria.join('\n')}}))
+   setSetup(old=>({...old,[setup]:{criteria,lines:criteria.join('\n'),goal:{kind,original,criteria,targets:[],tests:[]}}}))
    // Starting from a recommendation must never opt in to full access.
    restrict(old=>({...old,[key]:true}))
    go('create',target)
@@ -366,6 +376,7 @@ function App(){
  }
  async function submit(confirmed=false){
   if(!draft.trim()||sending||savingParallel||demo||archived)return
+  if(goalProblem){show('');fail(goalProblem);return}
   if(confirmed&&approval.current!==approvalKey){show('');fail('任务、角色权限或项目已变化，请重新核对后发送。');return}
   if(write&&!canWrite){show('');return}
   if(!confirmed&&((write&&!fullAccess)||team||runOptions.visual)){approval.current=approvalKey;show('confirm');return}
@@ -373,7 +384,7 @@ function App(){
   wait(true);fail('');show('')
   try{
    const {criteria,verifyEntries,knowledgeIds,learn,visual,independent}=runOptions
-   const r=await rpc('start',{path:data.path,continueFrom:followId||undefined,criteria,verifyEntries,knowledgeIds,useMemory:runOptions.useMemory??!!data.memorySettings?.recall,plan:planning,learn:!planning&&learn,visual:visual?.base64,independent,confirmImage:!!visual&&confirmed,includeAudio:team&&includeAudio,renderAudio:makeSound,contextRevision:runOptions.contextRevision??data.context?.revision,contextToken:runOptions.contextToken??data.context?.token,role,prompt:draft,team,writable:write,fullAccess,revisions:data.agents?Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision])):undefined,branch:write?data.project?.git?.branch:undefined})
+   const r=await rpc('start',{path:data.path,continueFrom:followId||undefined,goal,criteria:goal?.criteria??criteria,verifyEntries,knowledgeIds,useMemory:runOptions.useMemory??!!data.memorySettings?.recall,plan:planning,learn:!planning&&learn,visual:visual?.base64,independent,confirmImage:!!visual&&confirmed,includeAudio:team&&includeAudio,renderAudio:makeSound,contextRevision:runOptions.contextRevision??data.context?.revision,contextToken:runOptions.contextToken??data.context?.token,role,prompt:draft,team,writable:write,fullAccess,revisions:data.agents?Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision])):undefined,branch:write?data.project?.git?.branch:undefined})
    epoch.current++;text('');setOptions({});setSound(undefined);keepReadOnly(false);go(role,r.id)
   }catch(e){fail(e.message)}finally{wait(false)}
  }
@@ -387,10 +398,21 @@ function App(){
  const knowledgeIssue=data.context?.error||data.context?.issues?.[0]
  const single=!demo&&!team&&!planning&&!runOptions.visual
  const configuredFull=single&&settings?.access==='full'
- const fullAccess=configuredFull&&(grant===null?(!restricted[inputKey]&&(!followId||!!detail.fullAccess)):grant)
+ const fullAccess=configuredFull&&(grant===null?(!restricted[inputKey]&&!explicitReadOnly(draft)&&(!followId||!!detail.fullAccess)):grant)
  const write=fullAccess||(single&&eligible&&grant===true)
  const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
- const approvalKey=JSON.stringify([data.path,role,followId,settings?.revision,project?.git?.branch,fullAccess,write,team,planning,includeAudio,makeSound,!!runOptions.visual,runOptions.useMemory??data.memorySettings?.recall,draft])
+ const requested=runOptions.goal?.kind||inferKind(draft)
+ const priorGoal=followId&&!detail.dispatched&&(detail.goal?.kind==='implementation'?detail.goal:detail.resumeGoal)
+ const continuing=priorGoal&&!explicitReadOnly(draft)&&(write||planning||requested==='implementation')?priorGoal:null
+ const savedGoal=continuing||runOptions.goal
+ const goal=single||planning?{
+   kind:requested,targets:[],tests:[],...savedGoal,
+   original:continuing?.original||draft.trim(),
+   criteria:continuing?[...new Set([...continuing.criteria,...runOptions.criteria||[]])]:runOptions.criteria??savedGoal?.criteria??[]
+ }:undefined
+ const goalProblem=single&&draft.trim()?goalIssue(goal,[{role,kind:goal.kind,task:draft,criterion:goal.criteria.join(' '),
+   renderAudio:makeSound,access:fullAccess?'full':write?'write':settings?.access==='isolated'?'isolated':'read'}]):''
+ const approvalKey=JSON.stringify([data.path,role,followId,settings?.revision,project?.git?.branch,fullAccess,write,team,planning,includeAudio,makeSound,!!runOptions.visual,runOptions.useMemory??data.memorySettings?.recall,draft,goal])
  const openProject=()=>{if(!demo){toggle(false);show('project')}}
  const heading=({home:'工作台',producer:'智能制作人',create:'新任务',projects:'项目管理',knowledge:'项目知识库',workflows:'工作流模板',memory:'项目记忆',inbox:'知识审核',rules:'开发规范',agents:'Agent 管理',history:'任务记录',git:'项目变更'})[page]||'Unity '+roles[role][0]+' Agent'
  const recent=tasks.filter(t=>!t.parent&&!busy(t)&&t.status!=='review'&&(t.status!=='done'||(t.verdict&&t.verdict!=='pending')))
@@ -406,11 +428,11 @@ function App(){
    void poll()
  }
  function retryTask(record){
-   const criteria=detail.dispatch?.criteria||record.criteria.filter(c=>!c.entryId).map(c=>c.label)
+   const criteria=detail.goal?.criteria?.length?detail.goal.criteria:detail.dispatch?.criteria||record.criteria.filter(c=>!c.entryId).map(c=>c.label)
    const reason=record.items.map((item,i)=>item.status!=='pass'?record.criteria[i].label+' · '+item.evidence:'').filter(Boolean)
    if(inputs[freshKey]?.trim()){fail('新对话还有未发送的内容，请先保留或清空草稿。');input.current?.focus();return}
    const nextTeam=!!detail.team,nextAudio=nextTeam&&!!detail.includeAudio
-   const options={criteria,lines:criteria.join('\n'),verifyEntries:record.criteria.some(c=>c.entryId)}
+   const options={criteria,lines:criteria.join('\n'),goal:detail.goal,verifyEntries:record.criteria.some(c=>c.entryId)}
    // A retry should never attach more project knowledge than the reviewed run.
    if(record.revision!==undefined)options.knowledgeIds=record.knowledge.map(e=>e.id)
    changeMode(false)
@@ -423,7 +445,14 @@ function App(){
      record.files.some(f=>f.supplied)?'截图不会自动再次发送，需要读图时请在「知识与验收」中重新选择。':''].join(''))
    setTab(2);input.current?.focus()
  }
- const TaskList=({items})=><div className="card list">{items.map(t=><button key={t.id} onClick={()=>go(t.role,t.id)}><Icon role={t.role} size={16}/><div><strong>{t.prompt}</strong><small>{roles[t.role][0]} Agent · {time(t.created,true)}{t.parent?' · 子任务':t.dispatchPhase?' · 主控派发':t.team?' · 团队协作':''}{t.fullAccess&&' · 完全权限'}{t.round&&' · 第 '+t.round+' 轮'}{t.hasConflicts&&<span className="parallel-badge"> · 文件冲突提醒</span>}{t.status==='done'&&' · '+(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</small></div><Status value={statusOf(t)}/><ChevronRight/></button>)}{!items.length&&<div className="empty"><ClipboardList/>当前项目暂无任务</div>}</div>
+ const TaskList=({items})=><div className="card list">{items.map(t=><button key={t.id} onClick={()=>go(t.role,t.id)}>
+   <Icon role={t.role} size={16}/><div><strong>{t.prompt}</strong>
+     <small>{roles[t.role][0]} Agent · {time(t.created,true)}{t.parent?' · 子任务':t.dispatchPhase?' · 主控派发':t.team?' · 团队协作':''}
+       {t.fullAccess&&' · 完全权限'}{t.round&&' · 第 '+t.round+' 轮'}{t.hasConflicts&&<span className="parallel-badge"> · 文件冲突提醒</span>}
+       {t.status==='done'&&!t.outcome&&' · '+(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}
+     </small><OutcomeLine task={t}/>
+   </div><Status value={statusOf(t)}/><ChevronRight/></button>)}
+   {!items.length&&<div className="empty"><ClipboardList/>当前项目暂无任务</div>}</div>
  const warning=(data.parallelRuns||[]).find(run=>run.conflicts.length)
  const Composer=<div className="composer">
   {selectable&&<ChatMode task={detail} following={!!followId} change={changeMode}/>}
@@ -432,6 +461,11 @@ function App(){
    request={{selected:runOptions.independent?['art','review']:[role],team,writable:write,fullAccess}}
    saving={savingParallel} sending={sending} change={changeParallel}/>}
   {planning&&<div className="dp-info">主控先只读拆解，生成清单供你审核。点击「一键派发」后，成员才会按各自权限执行。</div>}
+  {priorGoal&&!continuing&&single&&!explicitReadOnly(draft)&&<div className="dp-info">
+    本轮单独验收。继续原实施任务时请核对范围并重新确认权限。
+    <button className="link" onClick={()=>{setOptions({...runOptions,goal:priorGoal});show('goal')}}>沿用实施要求</button>
+  </div>}
+  {goalProblem&&<p role="alert" className="warning">{goalProblem} <button className="link" onClick={()=>show('goal')}>核对交付要求</button></p>}
   {fullAccess&&!data.fullAccessUsed&&<div className="notice am-risk am-advice" role="status"><ShieldAlert/><div>
    <strong>{project?'本项目':'独立空间'}首次使用完全权限</strong> · 发送后直接执行，可读写工作目录外的文件、运行命令并联网。只在首次使用时提醒。
    {project?.git?.reason&&<div>{project.git.reason}。请保留已有改动并遵守项目规则。</div>}
@@ -445,9 +479,11 @@ function App(){
    {team&&<button className={cls('option',includeAudio&&'on')} aria-pressed={includeAudio} onClick={()=>addAudio(!includeAudio)}><AudioLines/>含音效{includeAudio&&<Check/>}</button>}
    {role==='audio'&&<button className={cls('option',makeSound&&'on')} aria-pressed={makeSound} onClick={()=>setSound(!makeSound)} title="控制本次是否启用工作台合成器，文件访问以权限标记为准"><AudioLines/>{makeSound?'生成 WAV':write?'不合成 WAV':'仅咨询'}</button>}
    <button aria-label="知识与验收" className={cls('option',Object.keys(runOptions).length&&'on')} onClick={()=>show('setup')}><ClipboardList/>知识与验收{currentPath&&settings?.access!=='isolated'&&!runOptions.independent&&(runOptions.useMemory??data.memorySettings?.recall)&&' · 记忆'}{runOptions.criteria?.length>0&&' · '+runOptions.criteria.length}{runOptions.learn&&<Check/>}{runOptions.visual&&(runOptions.independent?' · 双人审图':' · 已选图')}</button>
+   {goal&&<button aria-label="交付要求" className={cls('option',(savedGoal||goal.kind==='implementation')&&'on')} disabled={sending} onClick={()=>show('goal')}>
+     <FileCode2/>交付要求 · {kindLabels[goal.kind]}{goal.kind==='implementation'&&' · '+goal.targets.length+' 个目标 / '+goal.tests.length+' 项必测'}</button>}
    {configuredFull&&<button className="option" onClick={()=>{keepReadOnly(fullAccess);allow(!fullAccess);fail('')}}>{fullAccess?'仅本次只读':'恢复完全权限'}</button>}
    {eligible&&single&&<button className={cls('option',write&&'on')} onClick={()=>canWrite?allow(!write):openProject()} title={canWrite?'本次允许修改项目文件':project?.git?.reason||'请先连接 Unity 项目'}><FileCode2/>{write?'取消写入':canWrite?'允许写入':project?'查看写入条件':'连接项目'}</button>}
-   </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||sending||savingParallel||!data.codex.available||!!data.issue||(write&&!canWrite)} onClick={()=>submit()}>{sending?'提交中':planning?'生成派发清单':'发送'}<ArrowUp size={16}/></button></div>
+   </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||!!goalProblem||sending||savingParallel||!data.codex.available||!!data.issue||(write&&!canWrite)} onClick={()=>submit()}>{sending?'提交中':planning?'生成派发清单':'发送'}<ArrowUp size={16}/></button></div>
  </div>
  return <ProjectRoles.Provider value={roles}><div className={cls('app',dark&&'dark',drawer&&'expanded')}>
  {drawer&&<div className="mask" onClick={()=>toggle(false)}/>}
@@ -564,8 +600,13 @@ function App(){
    resume={promptEdits[currentPath]} keepEdit={edit=>keepPrompt(prev=>({...prev,[currentPath]:edit}))}
    roles={Object.fromEntries(visible.map(k=>[k,roles[k]]))} {...{go,producer,inventory,manageSkill}} close={()=>show('')}/>}
  {modal==='directory'&&<Sheet title="全部角色" onClose={()=>show('')}><Directory {...{data,roles,visible,pins,Icon,go,manage}} save={savePins}/></Sheet>}
+ {modal==='goal'&&goal&&<GoalSetup initial={goal} roles={planning?visible.filter(k=>k!=='lead'):[role]} {...{planning,Sheet}}
+  continuing={continuing} close={()=>show('')} apply={updated=>{
+    setOptions({...runOptions,goal:continuing?runOptions.goal:updated,criteria:updated.criteria,lines:updated.criteria.join('\n')})
+    show('');fail('')
+  }}/>}
  {modal==='setup'&&<TaskSetup prompt={draft} data={data} role={role} planning={planning} following={!!followId} team={team} includeAudio={includeAudio} options={runOptions}
-  close={()=>show('')} Sheet={Sheet} apply={value=>{if(value.visual)allow(false);setOptions(value);show('')}}/>}
+  close={()=>show('')} Sheet={Sheet} apply={value=>{if(value.visual)allow(false);setOptions({...value,goal:runOptions.goal});show('')}}/>}
  {modal==='sound'&&<Sheet title="新建音效" onClose={()=>show('')}><SoundLab path={currentPath} go={go}/></Sheet>}
  {modal==='project'&&<Project data={data} close={()=>show('')} update={setProject}/>}
  {modal==='confirm'&&<Sheet title={runOptions.visual?'确认发送截图':team?'启动团队协作':'允许本次任务写入项目'} onClose={()=>show('')}>
@@ -575,6 +616,7 @@ function App(){
       '将预览图交给'+roles[role][0]+' Agent，发起 1 次只读 Codex 请求。'}截图会随模型请求发送并保存在本机验收记录中，请确认没有敏感信息。</p>
   </div>:<p>{team?'主控拆解后，'+(includeAudio?'策划、美术与音效并行':'策划与美术并行')+'、程序设计、测试与审查并行，最后由主控汇总。将发起最多 '+(includeAudio?8:7)+' 次只读 Codex 请求，消耗当前账户额度。':'Codex 可在工作区写入文件。工作台会在执行前复查分支、工作区和 Force Text。不会自动创建分支或提交。'}</p>}
   <div className="health">{data.path||'独立空间'}{write&&project&&<div><GitBranch/>{project.git.branch}</div>}</div>
+  {goal&&<GoalSummary goal={goal}/>}
   <div className="right"><button onClick={()=>show('')}>取消</button><button className="primary" onClick={()=>submit(true)}>确认执行</button></div>
  </Sheet>}
  {modal==='stop'&&detail&&<Sheet title="停止任务" onClose={()=>show('')}><p>{detail.dispatched?'只停止当前成员任务。依赖这项交付的任务将不再执行，已写入的文件不会回滚。':detail.team||detail.parent||detail.dispatch?.approvedAt?'主控与所有未完成的子任务将一起停止，已经写入的文件不会回滚。':'停止后会保留任务记录，不会自动回滚已经写入的文件。'}</p><div className="right"><button onClick={()=>show('')}>继续运行</button><button className="stop" onClick={stop}>停止任务</button></div></Sheet>}

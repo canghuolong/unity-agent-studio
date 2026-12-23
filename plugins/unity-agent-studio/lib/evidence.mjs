@@ -71,32 +71,63 @@ export function changedFiles(path,tracked){
   }).map(f=>f.path)
 }
 
-// Only accept the aggregate counters of a Unity/NUnit 3 test-run. No shell,
-// external entities, XML rendering or per-test output is used.
+// Read one bounded NUnit document. Cases may be a partial set (the editor
+// exports failure details only). Never render XML or expand entities.
 export function nunitSummary(bytes){
   const invalid=()=>{throw Error('请提供包含完整 test-run 统计的 Unity Test Framework / NUnit 3 XML')}
-  const xml=new TextDecoder('utf-8',{fatal:true}).decode(bytes).trim().replace(/^<\?xml\s[^?]*\?>\s*/,'')
-  if(/<!DOCTYPE|<!ENTITY/i.test(xml))invalid()
-  const top=/^<test-run\s+([^>]{1,8192})>/.exec(xml)
-  if(!top||!(/<\/test-run>$/.test(xml)||xml===top[0]&&top[1].endsWith('/')))invalid()
-  const attrs=Object.create(null)
-  const header=top[1].replace(/\/\s*$/,'').trim()
-  const token=/([-\w:]+)\s*=\s*("[^"]*"|'[^']*')(\s+|$)/y
-  let pos=0
-  while(pos<header.length){
-    token.lastIndex=pos
-    const field=token.exec(header)
-    if(!field||Object.hasOwn(attrs,field[1]))invalid()
-    attrs[field[1]]=field[2].slice(1,-1)
-    pos=token.lastIndex
+  let xml
+  try{xml=new TextDecoder('utf-8',{fatal:true}).decode(bytes).trim().replace(/^<\?xml\s[^?]*\?>\s*/,'')}
+  catch{invalid()}
+  const tag=/<(\/?)([a-zA-Z_][-\w:.]*)/y,field=/\s+([-\w:.]+)\s*=\s*("[^"<]*"|'[^'<]*')/y,end=/\s*(\/?)>/y
+  const stack=[]
+  let attrs,pos=0,cases=0,notPassed=0
+  while(pos<xml.length){
+    const start=xml.indexOf('<',pos)
+    if(start<0||!stack.length&&(start!==0||pos!==0))invalid()
+    if(stack.length&&(xml.startsWith('<!--',start)||xml.startsWith('<![CDATA[',start))){
+      const stop=xml.indexOf(xml[start+2]==='-'?'-->':']]>',start+4)
+      if(stop<0)invalid()
+      pos=stop+3
+      continue
+    }
+    tag.lastIndex=start
+    const match=tag.exec(xml)
+    if(!match)invalid()
+    const [,closing,name]=match,values=Object.create(null)
+    pos=tag.lastIndex
+    if(!closing)while(true){
+      field.lastIndex=pos
+      const attr=field.exec(xml)
+      if(!attr)break
+      if(Object.hasOwn(values,attr[1]))invalid()
+      values[attr[1]]=attr[2].slice(1,-1)
+      pos=field.lastIndex
+    }
+    end.lastIndex=pos
+    const finish=end.exec(xml)
+    if(!finish)invalid()
+    pos=end.lastIndex
+    if(closing){
+      if(finish[1]||name!==stack.pop())invalid()
+      continue
+    }
+    if(stack.length>=128||(attrs?name==='test-run':name!=='test-run'))invalid()
+    if(!attrs)attrs=values
+    if(!finish[1])stack.push(name)
+    if(name==='test-case'){
+      cases++
+      if(values.result&&values.result!=='Passed')notPassed++
+    }
   }
+  if(!attrs||stack.length)invalid()
   const counts={}
   for(const k of ['total','passed','failed','skipped','inconclusive']){
     if(!/^\d{1,9}$/.test(attrs[k]))invalid()
     counts[k]=Number(attrs[k])
   }
   const {total,passed,failed,skipped,inconclusive}=counts
-  if(!total||total!==passed+failed+skipped+inconclusive)invalid()
+  if(!total||total!==passed+failed+skipped+inconclusive||cases>total||notPassed>total-passed||
+    attrs.selected!=null&&attrs.selected!==String(total))invalid()
   return {...counts,passedAll:passed===total&&attrs.result==='Passed'}
 }
 export function parseAttachment({kind,base64}){
