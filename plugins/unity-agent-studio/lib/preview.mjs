@@ -17,7 +17,7 @@ function* members(db,t,warn){
       const record=find.get(t.path,row.id)
       const child=record&&JSON.parse(record.body)
       if(!child?.dispatched||child.id!==row.id||child.path!==t.path||child.status!=='done'||
-        child.parent!==(plan.originId||t.id)||child.role!==row.role){
+        child.parent!==(row.sourceParent||plan.originId||t.id)||child.role!==row.role){
         warn(nameOf(row.role)+'交付归属无法核对，已跳过')
         continue
       }

@@ -115,6 +115,7 @@ export function createHandoff({deliveries,review,inputs=[],prior,attached,writab
   function delivery({row,child}){
     const {role,status}=child
     const value={role,status,error:child.error}
+    if(review&&row.action)Object.assign(value,{action:row.action,feedback:row.feedback,clipIndex:row.clipIndex})
     if(review)Object.assign(value,{task:row.task,criterion:row.criterion,access:row.executedAccess||row.access,
       dependsOn:row.dependsOn,conflicts:child.conflicts})
     if(status!=='done')return value

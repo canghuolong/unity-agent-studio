@@ -87,7 +87,7 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,re
  </section>
  {tab!==3&&!!t.audio?.length&&<AudioResults t={t} go={go} Sheet={Sheet} key={t.id}/>}
  <section ref={output} className="card output"><div className="tabs">{(finished?[...tabs,'任务验收']:tabs).map((name,i)=><button className={cls(i===tab&&'selected')} key={name} onClick={i===3?openReview:()=>setTab(i)}>{name}{i===1&&t.diff&&<b/>}</button>)}{content&&<button className="icon" title="复制内容" onClick={async()=>{try{await navigator.clipboard.writeText(content);setCopied(true);setTimeout(()=>setCopied(false),1800)}catch{window.getSelection()?.selectAllChildren(document.querySelector('.output pre'))}}}>{copied?<Check/>:<Copy/>}</button>}</div>
- {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel task={t} output={output} visible={tab===3} observe={observe} Sheet={Sheet} draft={reviewDraft} edit={editReview} changed={changed} retry={retry}/>}</div>}
+ {finished&&<div hidden={tab!==3}>{(opened||tab===3)&&<ReviewPanel data={sim?null:data} go={go} task={t} output={output} visible={tab===3} observe={observe} Sheet={Sheet} draft={reviewDraft} edit={editReview} changed={changed} retry={retry}/>}</div>}
  {tab===3&&finished?null:tab===0?<div className="logs">{t.logs.slice().reverse().map((line,i)=><div key={i}><time>{time(line.at)}</time><i/><div className="chat-line">{line.text}
    {!sim&&!t.local&&!t.question&&(!busy(t)||t.canSteer)&&!line.text.startsWith('等待回复 · ')&&(line.commentary||/[?？]$/.test(line.text.trim()))&&
     <button className="link chat-quote" aria-label="引用工作记录并回复" onClick={()=>quote(line.text)}>回复</button>}

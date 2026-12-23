@@ -1,0 +1,158 @@
+import React,{useEffect,useState} from 'react'
+import {ArrowUpRight,GitCompareArrows,History,RotateCcw,Send} from 'lucide-react'
+import {rpc} from './bridge'
+import {ReviewMedia} from './review-media'
+import {stopSounds} from './sound'
+import {accessChoices,nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+
+const labels={read:'只读项目',write:'项目写入',full:'完全权限',isolated:'独立目录'}
+const kind={keep:'保留',revise:'修改',retest:'复验'}
+const stamp=r=>'第 '+r.edition+' 版'+(r.kind==='recheck'?' · 重新汇总':'')+' · '+new Date(r.created).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
+const grant=data=>({
+  branch:data.project?.git?.branch,parallel:data.parallelFullAccess,contextToken:data.context?.token,
+  revisions:Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision]))
+})
+
+function Comparison({path,items,current,go}){
+  const list=items.filter(i=>i.status==='done')
+  const [pair,pick]=useState(()=>[list.filter(t=>t.id!==current).at(-1)?.id,current])
+  const [details,put]=useState([]),[error,fail]=useState('')
+  useEffect(()=>{
+    if(!pair[0])return
+    let active=true
+    Promise.all(pair.map(id=>rpc('detail',{path,id}))).then(tasks=>{if(active)put(tasks)})
+      .catch(e=>{if(active)fail(e.message)})
+    return ()=>{active=false;stopSounds()}
+  },[pair,path])
+  if(list.length<2)return <p>当前只有一次交付。完成返工或重新汇总后可在这里对比。</p>
+  return <div className="rw-compare">
+    {error&&<p role="alert" className="warning">{error}</p>}
+    {pair.map((id,index)=>{
+      const record=list.find(t=>t.id===id),task=details[index],other=details[1-index]
+      return <div className="rw-version" key={index}>
+        <div className="rw-line">
+          <select aria-label={index?'右侧版本':'左侧版本'} className="wf-select" value={id}
+            onChange={e=>{put([]);fail('');pick(pair.map((v,i)=>i===index?e.target.value:v))}}>
+            {list.map(r=><option key={r.id} value={r.id} disabled={r.id===pair[1-index]}>{stamp(r)} · {r.id.slice(0,5)}</option>)}
+          </select>
+          <button type="button" className="link" onClick={()=>go('lead',id)}>查看<ArrowUpRight/></button>
+        </div>
+        {!task&&!error&&<small>正在读取交付…</small>}
+        {task&&<>
+          <ReviewMedia task={task} key={task.id}/>
+          {record.tasks.map(row=>{
+            const same=other?.dispatch.tasks.some(r=>r.id===row.id)
+            return <div key={row.role} className="rw-summary">
+              <div className="rw-line"><strong>{nameOf(row.role)} Agent</strong>
+                <small>{same?'交付相同':row.status==='done'?kind[row.action]||'初次交付':'未交付'}</small>
+                <button type="button" className="link" onClick={()=>go(row.role,row.id)}>原任务<ArrowUpRight/></button></div>
+              {row.feedback&&<p>{row.feedback}</p>}
+              <p>{task.dispatch.tasks.find(r=>r.role===row.role)?.evidence}</p>
+            </div>
+          })}
+          <details><summary>完整汇总</summary><p>{task.result}</p></details>
+        </>}
+      </div>
+    })}
+  </div>
+}
+
+function ReworkForm({task,data,history,go,draft}){
+  const [approved]=useState(()=>grant(data))
+  const [rows,edit]=useState(()=>task.dispatch.tasks.map((row,i)=>{
+    const item=draft?.items?.[i],suggest=item?.status&&item.status!=='pass'
+    const action=row.status==='done'&&!suggest?'keep':row.role==='test'?'retest':'revise'
+    const access=data.agents[row.role]?.access
+    return {role:row.role,action,sourceId:row.id,access:access==='write'?'read':access,feedback:suggest?item.evidence||'':'',
+      ...(row.role==='audio'&&{renderAudio:true,clipIndex:''})}
+  }))
+  const [busy,lock]=useState(false),[error,fail]=useState('')
+  const stale=JSON.stringify(approved)!==JSON.stringify(grant(data))
+  const selected=rows.filter(r=>r.action!=='keep')
+  const recombine=rows.some((r,i)=>r.sourceId!==task.dispatch.tasks[i].id)
+  const earlier=history.items.filter(r=>r.status==='done')
+  if(history.latestId!==task.id)return <div className="rw-line"><p>已有更新的版本，旧版仍可查看和对比。</p>
+    <button className="primary" onClick={()=>go('lead',history.latestId)}>前往最新版</button></div>
+  function patch(role,next){edit(old=>old.map(r=>r.role===role?{...r,...next}:r))}
+  async function submit(){
+    if(busy||stale||(!selected.length&&!recombine))return
+    lock(true);fail('')
+    try{
+      const tasks=rows.map(({role,sourceId,action,feedback,access,renderAudio,clipIndex})=>({
+        role,sourceId,action,...(action!=='keep'&&{feedback,access,...(role==='audio'&&{renderAudio,
+          ...(clipIndex!==''&&{clipIndex:Number(clipIndex)})})})
+      }))
+      const {id}=await rpc('dispatch.rework',{...approved,path:task.path,id:task.id,version:task.dispatch.version,approved:true,tasks})
+      go('lead',id)
+    }catch(e){fail(e.message);lock(false)}
+  }
+  return <div className="rw-form">
+    <p>只执行选中的成员。保留项沿用历史交付，复验项等待本轮修改完成。新版本由主控汇总后交给你验收。</p>
+    {rows.map((r,i)=>{
+      const row=task.dispatch.tasks[i],role=r.role,title=nameOf(role)
+      const sources=[...new Map(earlier.flatMap(v=>v.tasks.filter(a=>a.role===role&&a.status==='done').map(a=>[a.id,v]))).entries()]
+      const selectedSource=sources.find(([id])=>id===r.sourceId)
+      return <div className={'rw-item'+(r.action==='keep'?'':' active')} key={role}>
+        <div className="rw-line">
+          <strong>{title} Agent</strong>
+          <select className="wf-select" aria-label={title+'处理方式'} value={r.action}
+            onChange={e=>patch(role,{action:e.target.value})}>
+            <option value="keep" disabled={!selectedSource}>保留交付</option>
+            <option value="revise">要求修改</option>
+            <option value="retest">修改后复验</option>
+          </select>
+          {sources.length>1&&<select className="wf-select" aria-label={title+'交付来源'} value={r.sourceId}
+            onChange={e=>patch(role,{sourceId:e.target.value,clipIndex:''})}>
+            {!sources.some(([id])=>id===row.id)&&<option value={row.id}>本轮未交付</option>}
+            {sources.map(([id,v])=><option key={id} value={id}>第 {v.edition} 版 · {id.slice(0,6)}</option>)}
+          </select>}
+          {r.action!=='keep'&&<select className="wf-select" aria-label={title+'本轮权限'} value={r.access} onChange={e=>patch(role,{access:e.target.value})}>
+            {accessChoices(data.agents[role].access).map(k=><option key={k} value={k}>{!task.path&&k==='read'?'独立目录':labels[k]}</option>)}
+          </select>}
+        </div>
+        <p>{row.criterion}</p>
+        {r.action!=='keep'&&<>
+          {role==='audio'&&<div className="rw-line">
+            <select className="wf-select" aria-label="基于音效版本" value={r.clipIndex} onChange={e=>patch(role,{clipIndex:e.target.value})}>
+              <option value="">参考全部音效</option>
+              {Array.from({length:selectedSource?.[1].clipCount||0},(_,n)=><option value={n} key={n}>基于音效 {String.fromCharCode(n+65)}</option>)}
+            </select>
+            <label className="dp-share"><input type="checkbox" checked={r.renderAudio} onChange={e=>patch(role,{renderAudio:e.target.checked})}/>合成 WAV</label>
+          </div>}
+          <textarea rows={2} aria-label={title+(r.action==='retest'?'复验要求':'修改意见')} value={r.feedback} maxLength={1600}
+            placeholder={r.action==='retest'?'修改完成后，需要验证什么？':'请说明保留什么、修改什么，以及如何判断完成。'}
+            onChange={e=>patch(role,{feedback:e.target.value})}/>
+        </>}
+      </div>
+    })}
+    {selected.some(r=>r.access==='full')&&<p className="warning">完全权限的角色可联网并读写工作目录外的文件。{data.parallelFullAccess?'并行已开启，请避免修改相同文件。':''}</p>}
+    {(error||stale)&&<p role="alert" className="warning">{stale?'项目资料、权限或并行设置已变更，请关闭后重新核对。':error}</p>}
+    <div className="rw-line">
+      <small>保留 {rows.length-selected.length} 项 · 重跑 {selected.length} 项 · 主控汇总 1 次</small>
+      <button className="primary" disabled={busy||stale||(!selected.length&&!recombine)||selected.some(r=>!r.feedback.trim())}
+        onClick={submit}><Send/>{busy?'正在派发…':!selected.length&&recombine?'汇总所选版本':'一键返工'}</button>
+    </div>
+  </div>
+}
+
+export function Editions({task,data,go,Sheet,draft}){
+  const [open,show]=useState(''),[history,put]=useState(null),[error,fail]=useState('')
+  useEffect(()=>{
+    if(!open)return
+    let active=true
+    stopSounds()
+    rpc('dispatch.versions',{id:task.id,path:task.path}).then(r=>{if(active)put(r)}).catch(e=>{if(active)fail(e.message)})
+    return ()=>{active=false}
+  },[open,task.id,task.path])
+  function close(){show('');put(null);fail('')}
+  return <div className="rw-bar">
+    <strong><History/> 第 {task.dispatch.edition||1} 版{task.dispatch.recheckOf?' · 重新汇总':''}</strong>
+    <button className="link" onClick={()=>show('版本对比')}><GitCompareArrows/>版本对比</button>
+    <button className="outline" onClick={()=>show('定向返工')}><RotateCcw/>定向返工</button>
+    {open&&<Sheet title={open} onClose={close}>
+      {error?<p role="alert" className="warning">{error}</p>:!history?<p>正在核对版本…</p>:
+       open==='版本对比'?<Comparison path={task.path} items={history.items} current={task.id} go={go}/>:
+       <ReworkForm task={task} data={data} history={history} go={go} draft={draft}/>}
+    </Sheet>}
+  </div>
+}

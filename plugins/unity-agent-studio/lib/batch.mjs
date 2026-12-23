@@ -63,7 +63,11 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
     row.status='running'
     const control=new AbortController()
     workers.set(child.id,control)
-    const job=execute(child,control,'',{...settings,mode:'worker',deliveries:parents.map(delivery),
+    const redo=settings.rework?.get(row.role)
+    const deliveries=parents.map(delivery)
+    if(redo)deliveries.push(redo.previous)
+    const job=execute(child,control,redo?'交付清单中本角色的资料为上次版本，修改意见以本轮为准。':'',
+      {...settings,mode:'worker',deliveries,history:redo?.history,
       criteria:[row.criterion],renderAudio:row.renderAudio})
       .then(()=>finish(row),error=>finish(row,control.signal.aborted?'stopped':'failed',reason(error)))
       .finally(()=>{workers.delete(child.id);jobs.delete(job)})

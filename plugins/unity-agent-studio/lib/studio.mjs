@@ -2,6 +2,7 @@ import manifest from '../plugin.json' with {type:'json'};
 import { DatabaseSync } from 'node:sqlite'
 import { schedulingIssue, promptTargets, addTargets, diffPaths, targetLimit } from './parallel.mjs'
 import { runBatch } from './batch.mjs'
+import { createVersions, memberOf } from './rework.mjs'
 import { createHandoff, reviewInputs } from './handoff.mjs'
 import { randomUUID } from 'node:crypto'
 import { connectConversation, conversationHistory, historyPrompt } from './conversation.mjs'
@@ -60,6 +61,7 @@ export function createStudio(dataDir, services={}) {
   const documents=createContext(db,services.development?{overlay:dataDir}:{})
   const inbox=createInbox(db,documents)
   const acceptance=createAcceptance(db,documents)
+  const editions=createVersions(db,detail)
   let path=db.prepare("SELECT value FROM prefs WHERE key='project'").get()?.value||''
   db.exec(`CREATE TABLE IF NOT EXISTS workspace_projects(
       path TEXT PRIMARY KEY, version TEXT NOT NULL, opened INTEGER NOT NULL);
@@ -494,13 +496,15 @@ export function createStudio(dataDir, services={}) {
   function wakeBatches(){
     for(const entry of running.values())entry.wake?.()
   }
-  async function approveDispatch(p){
-    reviewPlan(p)
+  async function approveDispatch(p,rework=false){
+    if(rework)checkPath(p)
+    else reviewPlan(p)
     if(p.approved!==true)throw Error('请审核派发清单后再执行')
     if(!codex.available||issue)throw Error(issue||codex.detail||'Codex 不可用')
     const origin=profiles,initial=profiles.all()
-    const rows=checkedTasks(p.tasks,initial)
-    const selected=['lead',...rows.map(r=>r.role)]
+    const change=rework?editions.prepare(p,initial):null
+    const rows=change?.rows||checkedTasks(p.tasks,initial)
+    const selected=['lead',...rows.filter(r=>r.action!=='keep').map(r=>r.role)]
     function validate(role,live=profiles.all()){
       if(profiles!==origin||live[role].revision!==initial[role].revision||p.revisions?.[role]!==live[role].revision)
         throw Error(nameOf(role)+' Agent 配置或权限已更新，请重新审核')
@@ -511,7 +515,8 @@ export function createStudio(dataDir, services={}) {
     const fresh=p.path?await inspect(p.path):null
     // No await after the second version check. Project switches, changes from
     // another window and two approvals racing through inspect cannot replay.
-    const root=reviewPlan(p)
+    if(rework)checkPath(p)
+    const source=rework?editions.prepare(p,initial).prior:reviewPlan(p)
     if(issue||!codex.available||path&&fresh.path!==path)throw Error('项目状态已变更，请刷新后重试')
     if(p.parallel!==parallelEnabled())throw Error('并行设置已变更，请重新审核')
     const live=profiles.all()
@@ -522,6 +527,7 @@ export function createStudio(dataDir, services={}) {
       return [k,profile]
     }))
     for(const row of rows){
+      if(row.action==='keep')continue
       if((row.access==='full'||row.access==='write')&&path&&p.branch!==fresh.git.branch)
         throw Error('项目分支已变更，请刷新后再审核')
       if(row.access==='write'&&(!fresh?.git.writable||!fresh.forceText))
@@ -532,14 +538,28 @@ export function createStudio(dataDir, services={}) {
     const context=path&&settings.participants.length?documents.forTask(path,{participants:settings.participants}):null
     if(context&&context.token!==p.contextToken)throw Error('项目资料已更新，请刷新后再审核')
     settings.context=context
-    settings.leadContext=selectKnowledge(context,root.knowledgeIds,['lead'])
-    if(root.previousId)settings.leadHistory=conversationHistory(root.previousId,'lead',detail,!!path&&settings.lead.access==='isolated')
-    const children=new Map()
+    settings.leadContext=selectKnowledge(context,source.knowledgeIds,['lead'])
+    if(source.previousId)settings.leadHistory=conversationHistory(source.previousId,'lead',detail,!!path&&settings.lead.access==='isolated')
+    if(change)settings.rework=change.workers
+    const children=new Map(change?.retained)
+    let root=source
     db.exec('SAVEPOINT approve_dispatch')
     try{
+      if(change){
+        root=create('lead','第 '+change.edition+' 版 · '+change.goal)
+        root.dispatch={version:0,seriesId:change.seriesId,edition:change.edition,previousBatchId:source.id,
+          criteria:source.dispatch.criteria||[],verifyEntries:source.dispatch.verifyEntries}
+        if(source.knowledgeIds)root.knowledgeIds=source.knowledgeIds
+        const audio=children.get('audio')
+        if(audio?.audio?.length){root.audio=audio.audio;root.audioSource=audio.id}
+        log(root,'定向返工 · 复用 '+children.size+' 项交付，仅重跑 '+change.workers.size+' 个角色')
+      }
       for(const row of rows){
+        if(row.action==='keep')continue
         const writable=row.access==='full'||row.access==='write'
-        const child=create(row.role,row.task,root.id,false,writable)
+        const redo=change?.workers.get(row.role)
+        const child=create(row.role,redo?.prompt||row.task,root.id,false,writable)
+        if(redo)Object.assign(child,{previousId:redo.previous.child.id,round:redo.history.round,conversationId:redo.history.conversationId})
         child.dispatched=true
         if(row.access==='full'){
           child.fullAccess=true
@@ -555,7 +575,7 @@ export function createStudio(dataDir, services={}) {
       Object.assign(root.dispatch,{tasks:rows,phase:'executing',approvedAt:Date.now(),parallel:p.parallel})
       root.dispatch.version++
       delete root.dispatch.notice
-      log(root,'审核通过 · 已派发 '+rows.length+' 个角色任务')
+      log(root,'审核通过 · 已派发 '+(selected.length-1)+' 个角色任务')
       save(root)
       db.exec('RELEASE approve_dispatch')
     }catch(error){
@@ -597,9 +617,8 @@ export function createStudio(dataDir, services={}) {
     const original=owner===prior.id?prior:detail(owner)
     const children=new Map()
     const tasks=plan.tasks.map(row=>{
-      const child=detail(row.id)
-      if(!child.dispatched||child.parent!==owner||child.role!==row.role||child.status!==row.status||
-        !['done','stopped','failed'].includes(child.status)||children.has(child.role))
+      const child=memberOf(prior,row,detail)
+      if(children.has(child.role))
         throw Error('原派发成员或交付状态不匹配，不能重新汇总')
       children.set(child.role,child)
       const {decision,evidence,...assignment}=row
@@ -610,6 +629,7 @@ export function createStudio(dataDir, services={}) {
     root.status='running'
     if(connected&&prior.knowledgeIds)root.knowledgeIds=prior.knowledgeIds
     root.dispatch={phase:'summarizing',recheckOf:prior.id,originId:owner,version:1,approvedAt:plan.approvedAt,
+      ...(plan.seriesId&&{seriesId:plan.seriesId,edition:plan.edition}),
       criteria:plan.criteria||[],verifyEntries:plan.verifyEntries,tasks}
     const audio=children.get('audio')
     if(audio?.status==='done'&&audio.audio?.length){
@@ -637,6 +657,8 @@ export function createStudio(dataDir, services={}) {
         return {parallelFullAccess:parallelEnabled()}
       }
       case 'dispatch.approve':return approveDispatch(p)
+      case 'dispatch.versions':checkPath(p);return editions.versions(p.id)
+      case 'dispatch.rework':return approveDispatch(p,true)
       case 'dispatch.resummarize':return resummarize(p)
       case 'dispatch.save':{
         const root=reviewPlan(p)

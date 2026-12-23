@@ -1,6 +1,6 @@
 # Unity Agent 工作台
 
-**v1.8.0 · Windows 和 macOS（Apple Silicon、Intel）· Codex 插件**
+**v1.8.1 · Windows 和 macOS（Apple Silicon、Intel）· Codex 插件**
 
 在自己的电脑上连接 Unity 项目，把任务交给主控、策划、程序、美术、音效、测试或审查 Agent。可以单独分配任务，也可以让主控拆解需求，审核清单后一键派发给各角色，最后由主控汇总验收建议。每位成员使用自己的 Codex 登录和本地工作目录。
 

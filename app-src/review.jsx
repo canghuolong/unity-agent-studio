@@ -3,6 +3,7 @@ import {Camera,ClipboardCheck,Download,FileCheck2,RefreshCw,X,TriangleAlert,Chec
 import {rpc} from './bridge'
 import {download,fileBlob} from './sound'
 import {ReviewMedia} from './review-media'
+import {Editions} from './rework'
 
 export const verdictNames={pending:'待验收',accepted:'验收通过',insufficient:'证据不足',changes:'需修改',stale:'需复验'}
 const decisions={pass:'通过',fail:'未通过',insufficient:'证据不足'}
@@ -114,7 +115,7 @@ function Facts({record,task,Sheet}){
     </details>}
   </div>
 }
-export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,draft,edit}){
+export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,draft,edit,data,go}){
   const [record,put]=useState(null),[busy,lock]=useState(false),[share,allowShare]=useState(false)
   const [error,fail]=useState(''),[notice,report]=useState('')
   const [mediaRevision,refreshMedia]=useState(0)
@@ -196,6 +197,7 @@ export function ReviewPanel({task,output,visible,observe,Sheet,changed,retry,dra
     </div>
     {!!record.dispatchIssues?.length&&<div className="notice warning" role="alert"><TriangleAlert/><span>以下派发任务需处理，暂时无法确认通过。{record.dispatchIssues.join(' / ')}</span></div>}
     {record.stale.length>0&&<div role="alert" className="notice warning"><TriangleAlert/>任务依据已改变，需重新执行后复验 · {record.stale.join('，')}</div>}
+    {visible&&data&&task.dispatch?.phase==='complete'&&<Editions task={task} data={data} go={go} Sheet={Sheet} draft={draft}/>}
     {visible&&<ReviewMedia task={task} key={mediaRevision}/>}
     <Facts task={task} Sheet={Sheet} record={record}/>
     <div className="between wf-files-title">
