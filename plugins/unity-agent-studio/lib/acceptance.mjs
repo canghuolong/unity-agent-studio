@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto'
 import {digest,parseAttachment,trackFiles,changedFiles} from './evidence.mjs'
 import {implementationLog,assessDevelopment,developmentReport,implementing,reviewedRuns} from './development.mjs'
 
-const labels={pending:'待验收',accepted:'验收通过',changes:'需修改',insufficient:'证据不足',stale:'需复验',
+const labels={pending:'待验收',skipped:'无需验收',accepted:'验收通过',changes:'需修改',insufficient:'证据不足',stale:'需复验',
   pass:'通过',fail:'未通过'}
 const validText=(s,n,allowBlank=false)=>typeof s==='string'&&(allowBlank||!!s.trim())&&s.length<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(s)
 export function criteriaFor(input) {
@@ -54,7 +54,7 @@ function snapshot(t,record,documents) {
       }
     }catch{stale.push('知识库或引用无法读取')}
   }
-  return {...record,stale,staleEntries,verdict:stale.length?'stale':record.verdict}
+  return {...record,stale,staleEntries,verdict:stale.length&&record.verdict!=='skipped'?'stale':record.verdict}
 }
 
 function evaluate(state,p) {
@@ -219,7 +219,7 @@ export function createAcceptance(db,documents,services){
         {status:status==='failed'?'failed':'required',label:status==='failed'?'Unity 测试失败':'Unity 必测待验证',
           reason:gaps.join('，')||a.next}
     }
-    if(a.stale||!a.eligible&&state.verdict==='accepted')state.verdict='stale'
+    if(state.verdict!=='skipped'&&(a.stale||!a.eligible&&state.verdict==='accepted'))state.verdict='stale'
     else if(state.verdict==='accepted'&&!a.accepted)state.verdict='pending'
     return state
   }
@@ -374,5 +374,16 @@ export function createAcceptance(db,documents,services){
     const {version,criteria}=row?JSON.parse(row.body):initial(t,{legacy:true})
     return {version,length:criteria.length}
   }
-  return {capture,dispatch,delivery,checklist,implementation}
+  // Changing review requirements is not a human decision. Keep prior evidence
+  // and drafts, but invalidate forms opened before the change.
+  function setSkipped(t,skip){
+    const expected=skip?'pending':'skipped'
+    if(t.status!=='done'||(t.verdict??'pending')!==expected)throw Error(skip?'仅待验收任务可设为无需验收':'仅无需验收的任务可恢复验收')
+    const record=recordFor(t.id)||initial(t,{legacy:true})
+    if(record.verdict!==expected)throw Error('验收状态已变化，请刷新任务记录')
+    record.version++
+    t.verdict=record.verdict=skip?'skipped':'pending'
+    write.run(t.id,JSON.stringify(record))
+  }
+  return {capture,dispatch,delivery,checklist,implementation,setSkipped}
 }

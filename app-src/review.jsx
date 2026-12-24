@@ -9,7 +9,7 @@ import {EditorVerification,EditorEvidence,TestRuns} from './editor-verification'
 import {nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 import {actionLabels} from './goal'
 
-export const verdictNames={pending:'待验收',accepted:'验收通过',insufficient:'证据不足',changes:'需修改',stale:'需复验'}
+export const verdictNames={pending:'待验收',skipped:'无需验收',accepted:'验收通过',insufficient:'证据不足',changes:'需修改',stale:'需复验'}
 const decisions={pass:'通过',fail:'未通过',insufficient:'证据不足'}
 const needsReason=status=>status==='fail'||status==='insufficient'
 const evidenceHints={pass:'验收依据（选填）',fail:'请说明未通过的原因（必填）',insufficient:'请说明缺少哪些证据（必填）'}

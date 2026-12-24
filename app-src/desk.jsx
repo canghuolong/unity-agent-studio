@@ -5,6 +5,7 @@ import {LayoutGrid,History,BookOpen,SlidersHorizontal,GitBranch,CheckCheck,Brain
 import {rpc} from './bridge'
 import {accessNames} from './agents'
 import {OutcomeLine} from './review'
+import {useTaskActions} from './task-actions'
 
 const sections=[
   ['home','工作台',LayoutGrid,[]],
@@ -76,7 +77,7 @@ export function Directory({data,roles,visible,pins,Icon,go,manage,save}){
   </div>
 }
 
-export function DeskInbox({data,roles,go,filter,setFilter,time}){
+export function DeskInbox({data,roles,go,filter,setFilter,time,Sheet,tasksChanged}){
   const {kind,offset}=filter
   const {counts,revision,resume}=data.desk
   const [result,put]=useState(null),[error,fail]=useState(''),[tick,retry]=useState(0)
@@ -92,6 +93,7 @@ export function DeskInbox({data,roles,go,filter,setFilter,time}){
     return ()=>{active=false}
   },[key])
   const page=result?.key===key?result:null
+  const actions=useTaskActions({data,roles,Sheet,scope:key,items:kind==='review'?page?.items:[],changed:tasksChanged})
   return <section className="desk-inbox" aria-label="待我处理">
     <div className="between desk-head"><h1>待我处理</h1>
       <button className="primary" onClick={()=>go('create')}><Plus/>新任务</button>
@@ -109,6 +111,7 @@ export function DeskInbox({data,roles,go,filter,setFilter,time}){
         </button>
       })}
     </div>
+    {actions.bar}
     <div className="card desk-queue">
       {error?<p role="alert" className="warning">{error}<button className="link" onClick={()=>retry(n=>n+1)}>重试</button></p>:
         !page?<div className="empty"><LoaderCircle className="spin"/></div>:
@@ -120,6 +123,7 @@ export function DeskInbox({data,roles,go,filter,setFilter,time}){
           const take=row.pair&&String.fromCharCode(65+row.pair.index)
           const title=row.edition?row.prompt.replace(/^第 \d+ 版 · /,'').split(/[。\n]/,1)[0]||row.prompt:row.prompt
           return <div key={row.id} className={'desk-item '+row.kind+(take?' paired':'')}>
+            {kind==='review'&&actions.checkbox(row)}
             <button className="desk-open" onClick={()=>go(row.role,row.id,false,row.rework?'draft':row.kind)}>
               <span className="desk-kind"><Icon/>{label}</span>
               <span className="desk-text"><strong title={row.question||row.prompt}>{row.question||title}</strong>

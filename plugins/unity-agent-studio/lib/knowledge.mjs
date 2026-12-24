@@ -45,7 +45,9 @@ export function createInbox(db,documents) {
   const columns="id,task taskId,role,created,status,body,note,reviewed"
   const pending=db.prepare("SELECT count(*) n FROM knowledge_inbox WHERE project=? AND status='pending'")
   const byTask=db.prepare("SELECT body FROM knowledge_inbox WHERE project=? AND task=? AND status='pending'")
-  const rows=db.prepare('SELECT '+columns+" FROM knowledge_inbox WHERE project=? ORDER BY status='pending' DESC,created DESC,rowid DESC LIMIT 100")
+  const rows=db.prepare(`SELECT ${columns},
+    NOT EXISTS(SELECT 1 FROM tasks t WHERE t.id=k.task AND t.project=k.project) sourceDeleted
+    FROM knowledge_inbox k WHERE project=? ORDER BY status='pending' DESC,created DESC,rowid DESC LIMIT 100`)
   const pick=db.prepare('SELECT '+columns+" FROM knowledge_inbox WHERE project=? AND id=? AND status='pending'")
   const finish=db.prepare('UPDATE knowledge_inbox SET status=?,note=?,reviewed=? WHERE project=? AND id=?')
   function add(task,input) {
@@ -87,7 +89,9 @@ export function createInbox(db,documents) {
     status:(path,id)=>status.get(path,id)?.status,
     withdraw:(path,id)=>withdraw.run(path,id),
     count:path=>path?pending.get(path).n:0,
-    list:path=>({items:rows.all(path).map(({body,...row})=>({...row,...JSON.parse(body)}))}),
+    list:path=>({items:rows.all(path).map(({body,sourceDeleted,...row})=>({
+      ...row,...JSON.parse(body),...(sourceDeleted&&{sourceDeleted:true})
+    }))}),
     add,review,clean
   }
 }

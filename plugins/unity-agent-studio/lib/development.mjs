@@ -176,9 +176,9 @@ export function assessDevelopment(t,state,{detail,read,recordFor,proofs,versions
   const returned=state.verdict==='changes'?'需修改':state.verdict==='insufficient'?'证据不足':''
   const outcome=stale?'需复验 · 目标或依据已变化':insufficient?base:
     eligible&&returned?'已变更 · 实测通过 · 人工退回 · '+returned:
-    eligible?(accepted?'验收通过':'已变更 · 实测通过 · 待人工验收'):
+    eligible?(accepted?'验收通过':state.verdict==='skipped'?'已变更 · 实测通过 · 无需验收':'已变更 · 实测通过 · 待人工验收'):
     tests.status==='failed'?'需修改 · 测试失败':base
-  const next=eligible&&returned?'请处理人工退回意见，并逐项复核。':
+  const next=state.verdict==='skipped'?'已标记无需验收，未记录为通过。':eligible&&returned?'请处理人工退回意见，并逐项复核。':
     eligible?(accepted?'已记录人工确认。':'逐项核对原始要求，填写依据并确认验收。'):
     stale||insufficient?'核实版本和变更归属，重新执行并复验。':
     !changes.length||base.startsWith('部分')?'核对目标缺口和保留项，安排实施或返工。':

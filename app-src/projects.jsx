@@ -1,6 +1,7 @@
 import React,{useState,useEffect,useRef} from 'react'
 import {BookOpen,ScrollText,History,Settings2,ArrowRight,Box,Plus,ScanSearch,FolderOpen,Layers3,LoaderCircle,Search,TriangleAlert,RefreshCw,CheckCircle2,Unplug,ChevronRight} from 'lucide-react'
 import {rpc} from './bridge'
+import {useTaskActions} from './task-actions'
 
 export function shortName(path){
  const parts=path.split(/[\\/]/).filter(Boolean)
@@ -79,30 +80,47 @@ export function Projects({data,openProject,update,go,manage,hasDraft}){
  </>
 }
 
-export function Records({data,roles,TaskList,go}){
+export function Records({data,roles,TaskList,go,Sheet,tasksChanged}){
  const [q,setQ]=useState(''),[role,setRole]=useState(''),[verdict,filter]=useState(''),[page,to]=useState(0)
+ const [archived,archive]=useState(false)
  const [error,fail]=useState(''),[result,show]=useState(null),[tick,refresh]=useState(0)
- const stamp=data.tasks[0]?.id||''
+ const stamp=data.desk.revision
  const active=data.tasks.filter(t=>['queued','running'].includes(t.status)).map(t=>t.id+t.status).join('/')
+ const scope=JSON.stringify([q,role,verdict,archived,page,tick])
+ const actions=useTaskActions({data,roles,Sheet,scope,items:result?.items,changed:async change=>{
+   refresh(n=>n+1)
+   await tasksChanged(change)
+ }})
  useEffect(()=>{
    let live=true
    show(null);fail('')
    const timer=setTimeout(async()=>{
-     try{const answer=await rpc('history',{path:data.path,role,verdict,query:q,offset:page*50});if(live)show(answer)}
+     try{
+       const answer=await rpc('history',{path:data.path,role,verdict,archived,query:q,offset:page*50})
+       if(!live)return
+       if(page&&!answer.items.length)to(page-1)
+       else show(answer)
+     }
      catch(e){if(live)fail(e.message)}
    },q?180:0)
    return()=>{live=false;clearTimeout(timer)}
- },[data.path,role,verdict,q,page,tick,stamp,active])
+ },[data.path,scope,stamp,active])
  return <>
    <div className="between title ws-title"><div><h1>任务记录</h1><p>{shortName(data.path)} · 含团队子任务</p></div><button className="outline" onClick={()=>go('create')}><Plus/>新任务</button></div>
    <div className="ws-filter"><label className="ws-search"><Search/><input aria-label="搜索任务" maxLength={140} placeholder="搜索任务内容" value={q} onChange={e=>{setQ(e.target.value);to(0)}}/></label>
+   <div className="ws-doc-tabs record-scope" role="group" aria-label="按归档状态筛选">
+     {[false,true].map(value=><button key={String(value)} aria-pressed={value===archived} onClick={()=>{archive(value);to(0)}}>{value?'已归档':'未归档'}</button>)}
+   </div>
    <select aria-label="按上次验收结论筛选" value={verdict} onChange={e=>{filter(e.target.value);to(0)}}>
-     <option value="">全部验收状态</option><option value="pending">待验收</option><option value="accepted">上次通过</option>
+     <option value="">全部验收状态</option><option value="pending">待验收</option><option value="skipped">无需验收</option><option value="accepted">上次通过</option>
      <option value="changes">需修改</option><option value="insufficient">证据不足</option>
    </select>
    <select aria-label="按角色筛选" value={role} onChange={e=>{setRole(e.target.value);to(0)}}><option value="">全部角色</option>{Object.keys(roles).map(k=><option key={k} value={k}>{roles[k][0]}</option>)}</select>
    <button className="icon" onClick={()=>refresh(tick+1)} title="刷新任务记录"><RefreshCw/></button></div>
-   {error?<div className="notice warning">{error}</div>:!result?<div className="empty"><LoaderCircle className="spin"/></div>:!result.items.length&&(q||role||verdict)?<div className="empty card"><Search/>没有匹配的任务</div>:<TaskList items={result.items}/>}
+   {actions.bar}
+   {error?<div className="notice warning">{error}</div>:!result?<div className="empty"><LoaderCircle className="spin"/></div>:!result.items.length?
+     <div className="empty card"><Search/>{q||role||verdict?'没有匹配的任务':archived?'暂无已归档任务':'暂无未归档任务'}</div>:
+     <TaskList items={result.items} checkbox={actions.checkbox}/>}
    {(page>0||result?.more)&&<div className="between"><button className="outline" disabled={!page} onClick={()=>to(page-1)}>上一页</button><small>第 {page+1} 页</small><button className="outline" disabled={!result?.more} onClick={()=>to(page+1)}>下一页</button></div>}
  </>
 }

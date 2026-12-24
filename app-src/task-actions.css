@@ -1,0 +1,51 @@
+.task-actions,.task-actions label,.task-actions-buttons,.task-select-row,.task-delete strong,.task-delete label{display:flex;align-items:center;gap:8px}
+.task-actions{position:sticky;top:0;z-index:3;background:var(--bg);padding:5px 0;flex-wrap:wrap;gap:4px 12px;font-size:13px}
+.desk-inbox>.task-actions{margin:0 0 9px}
+.task-actions label,.task-select-row,.task-delete label{cursor:pointer;min-height:34px}
+.task-select-row{width:32px;flex:none;justify-content:center}
+.record-scope{white-space:nowrap;align-self:center}
+.list.task-records{display:grid;grid-template-columns:32px minmax(0,1fr)}
+.task-records>button{min-width:0}
+.task-records>:nth-child(n+3){border-top:1px solid var(--line)}
+.task-records>label:has(:checked)+button,.desk-item:has(.task-select-row :checked){background:var(--soft)}
+.desk-item>.task-select-row{margin-left:9px}
+.desk-item>.task-select-row+.desk-open{padding-left:5px}
+.desk-item.paired:has(.task-select-row){grid-template-columns:41px minmax(0,1fr)}
+.desk-item.paired:has(.task-select-row) .desk-take{grid-column:1/-1}
+@media(max-width:690px){
+  .ws-filter:has(.record-scope){flex-wrap:wrap}
+  .ws-filter:has(.record-scope) .ws-search{flex:1 0 100%}
+  .ws-filter:has(.record-scope) select{min-width:0;flex:1}
+  .record-scope button{padding:6px;font-size:12px}
+  .desk-item:has(.desk-compare)>.task-select-row+.desk-open{flex-basis:calc(100% - 42px)}
+  .list.task-records{padding:0 5px}
+  .list.task-records>button{padding:13px 6px;gap:7px}
+  .list.task-records .status{font-size:11px;gap:4px}
+}
+.task-actions input,.task-select-row input,.task-delete input{width:16px;height:16px;margin:0;padding:0;accent-color:var(--btn);flex:none;cursor:inherit}
+.task-actions label:has(:disabled),.task-select-row:has(:disabled),.task-delete label:has(:disabled){cursor:default;color:var(--dim)}
+.task-actions-buttons{margin-left:auto;gap:4px;flex-wrap:wrap}
+.task-actions-buttons button{padding:6px 10px;gap:6px;font-size:13px;white-space:nowrap}
+.task-actions-buttons svg{width:15px;height:15px}
+.task-actions-buttons button:enabled:hover{color:var(--purple);background:var(--soft)}
+.task-actions-buttons .task-actions-remove,.task-actions-buttons .task-actions-remove:enabled:hover{color:var(--danger)}
+.task-actions-buttons .task-actions-remove:enabled:hover{background:color-mix(in srgb,var(--danger) 10%,transparent)}
+.task-actions-note{flex-basis:100%}
+.task-notice{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--card);border-radius:10px;box-shadow:0 5px 20px #19193720;z-index:4;padding:9px 16px;pointer-events:none;font-size:13px;white-space:nowrap}
+.task-delete strong,.task-delete-list section+section h3{color:var(--danger)}
+.task-delete-list{margin:13px 0;border:1px solid var(--line);background:var(--bg);border-radius:10px;max-height:min(37dvh,340px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.task-delete-list:focus-visible{outline:2px solid var(--purple);outline-offset:2px}
+.task-delete-list h3{position:sticky;top:0;background:var(--bg);padding:9px 12px;font-size:13px}
+.task-delete-list ul{padding:0 12px;margin:0;list-style:none}
+.task-delete-list li{padding:7px 0;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.task-delete label{margin-top:9px;font-size:13px}
+.task-delete .right{margin-top:13px}
+.task-delete .task-delete-confirm{color:white;background:#b42e3b;border-color:#b42e3b}
+.task-delete .task-delete-confirm:enabled:hover{background:#9e1e2b}
+@media(max-width:550px){
+  .task-records>button small:first-of-type{white-space:normal;line-height:1.45}
+  .task-actions{gap:2px 10px}
+  .task-actions-buttons{width:100%;margin:0;gap:2px}
+  .task-actions-buttons button{padding:7px 8px;gap:4px;font-size:12px}
+  .task-actions-buttons .task-actions-remove{margin-left:auto}
+}

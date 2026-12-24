@@ -1,8 +1,8 @@
 # Unity Agent 工作台
 
-**v2.7.2 · Windows 和 macOS（Apple Silicon、Intel）· Codex 插件**
+**v2.8.0 · Windows 和 macOS（Apple Silicon、Intel）· Codex 插件**
 
-**2.7.2 修复**　主控拆解和角色执行时，Git 操作与目录清理遵循适用的 `AGENTS.md`。需要确认时，Agent 会等待你明确同意。只读任务仍不能写入。[按原安装来源升级](INSTALL.md#github-来源zip-和升级)
+**2.8.0 任务管理**　在「工作台 → 待验收」或「任务 → 任务记录」中勾选任务，可批量标记无需验收、归档或删除。删除前会列出关联任务，需再次确认。[管理任务记录](docs/guide.md#管理任务记录) · [按原安装来源升级](INSTALL.md#github-来源zip-和升级)
 
 在自己的电脑上连接 Unity 项目，把任务交给主控、策划、程序、美术、音效、测试或审查 Agent。可以单独分配任务，也可以让主控拆解需求，审核清单后一键派发给各角色，最后由主控汇总验收建议。每位成员使用自己的 Codex 登录和本地工作目录。
 

@@ -20,6 +20,7 @@ import { synth, soundBank, temporarySounds, audioTurn } from './sound.mjs'
 import { createContext } from './context.mjs'
 import {projectMemory} from './memory.mjs'
 import {createDesk} from './desk.mjs'
+import {createTaskDeletion} from './task-deletion.mjs'
 import {createDrafts} from './drafts.mjs'
 import {createLibrary} from './library.mjs'
 import {createWorkflows} from './workflows.mjs'
@@ -96,6 +97,7 @@ export function createStudio(dataDir, services={}) {
     return result
   }
   const desk=createDesk(db,detail)
+  const removeTasks=createTaskDeletion(db)
   const editor=editorJobs({verify:services.verifyEditor,checkPath,
     get:p=>{
       const task=detail(p.id)
@@ -200,12 +202,13 @@ export function createStudio(dataDir, services={}) {
    substr(json_extract(body,'$.prompt'),1,140) prompt,json_extract(body,'$.parent') parent,json_extract(body,'$.updated') updated,
    json_extract(body,'$.team') team,json_extract(body,'$.writable') writable,json_extract(body,'$.fullAccess') fullAccess,
    json_extract(body,'$.dispatch.phase') dispatchPhase,json_extract(body,'$.dispatched') dispatched,
-   json_extract(body,'$.goal.kind') goalKind,
+   json_extract(body,'$.goal.kind') goalKind,json_extract(body,'$.archived') archived,
    json_extract(body,'$.question.id') questionId,json_extract(body,'$.round') round,
    json_array_length(body,'$.conflicts') conflictCount,json_extract(body,'$.verdict') verdict FROM tasks WHERE project=?`
-  const list=db.prepare(selectBrief+' ORDER BY created DESC,rowid DESC LIMIT 100')
+  const list=db.prepare(selectBrief+" AND NOT coalesce(json_extract(body,'$.archived'),0) ORDER BY created DESC,rowid DESC LIMIT 100")
   const pendingPlans=db.prepare(selectBrief+" AND json_extract(body,'$.status')='review' ORDER BY created DESC")
-  const findTasks=db.prepare(selectBrief+` AND (?='' OR json_extract(body,'$.role')=?)
+  const findTasks=db.prepare(selectBrief+` AND coalesce(json_extract(body,'$.archived'),0)=?
+      AND (?='' OR json_extract(body,'$.role')=?)
       AND (?='' OR instr(lower(json_extract(body,'$.prompt')),lower(?))>0)
       AND (?='' OR (json_extract(body,'$.status')='done' AND COALESCE(json_extract(body,'$.verdict'),'pending')=?))
       ORDER BY created DESC,rowid DESC LIMIT 51 OFFSET ?`)
@@ -238,15 +241,15 @@ export function createStudio(dataDir, services={}) {
   }
   function history(p){
     checkPath(p)
-    const {role='',query='',offset=0,verdict=''}=p
+    const {role='',query='',offset=0,verdict='',archived=false}=p
     if(typeof role!=='string'||(role&&!profiles.has(role)&&!custom.list(path).some(r=>r.role===role))||typeof query!=='string'||query.length>140||
-       !['','pending','accepted','insufficient','changes'].includes(verdict)||!Number.isSafeInteger(offset)||offset<0)throw Error('任务查询条件无效')
+       typeof archived!=='boolean'||!['','pending','skipped','accepted','insufficient','changes'].includes(verdict)||!Number.isSafeInteger(offset)||offset<0)throw Error('任务查询条件无效')
     const items=[],scans=new Map()
     // A stored manual approval can be stale. Filter on the live decision
     // before paginating so stale records never occupy accepted rows.
     let skip=verdict?offset:0,from=skip?0:offset
     while(items.length<=50){
-      const rows=findTasks.all(path,role,role,query.trim(),query.trim(),verdict,verdict,from)
+      const rows=findTasks.all(path,+archived,role,role,query.trim(),query.trim(),verdict,verdict,from)
       for(const row of rows){
         const item=taskBrief(row,scans)
         if(verdict&&item.verdict!==verdict&&!(verdict==='pending'&&!item.verdict))continue
@@ -265,6 +268,45 @@ export function createStudio(dataDir, services={}) {
     if(!r)throw Error('当前项目没有这项任务')
     return JSON.parse(r.body)
   }
+  function assertIdle(id){
+    const t=detail(id)
+    if(!['done','failed','stopped'].includes(t.status)||running.has(id)||editor.current(t))
+      throw Error('请先结束执行、处理待审核清单或等待 Unity 验证完成，再管理任务及其关联记录。')
+    return t
+  }
+  function manageTasks(p){
+    checkPath(p)
+    const {ids,operation}=p
+    const keys=['path','ids','operation']
+    if(operation==='delete')keys.push('token','confirmed')
+    if(!['skip','unskip','archive','restore','delete'].includes(operation)||Object.keys(p).some(k=>!keys.includes(k))||
+      !Array.isArray(ids)||!ids.length||ids.length>50||ids.some(id=>typeof id!=='string'||!id||id.length>128)||
+      new Set(ids).size!==ids.length)throw Error('请选择当前页的任务，每次最多 50 项')
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      let result
+      if(operation==='delete'){
+        result=removeTasks(path,ids,p,assertIdle)
+      }else{
+        for(const t of ids.map(assertIdle)){
+          if(operation==='skip'||operation==='unskip')acceptance.setSkipped(t,operation==='skip')
+          else{
+            if(!!t.archived===(operation==='archive'))throw Error('归档状态已变化，请刷新任务记录')
+            if(operation==='archive')t.archived=true
+            else delete t.archived
+          }
+          save(t)
+        }
+        result={ids}
+      }
+      db.exec('COMMIT')
+      if(operation==='delete'&&result.ids)desk.changed({path})
+      return result
+    }catch(error){
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
   function currentResult(t,scans){
     if(!['done','stopped','failed'].includes(t.status)||
        !implementing(t)&&(t.goal||t.status!=='done'||inferKind(t.prompt)!=='implementation'))return
@@ -273,6 +315,7 @@ export function createStudio(dataDir, services={}) {
   }
   function taskBrief(row,scans){
     const result=brief(row)
+    if(row.archived)result.archived=true
     if((row.goalKind||inferKind(row.prompt))==='implementation'||!row.goalKind&&row.prompt.length>=140){
       const current=currentResult(detail(row.id),scans)
       if(current)Object.assign(result,{outcome:current.outcome,verdict:current.verdict})
@@ -286,8 +329,13 @@ export function createStudio(dataDir, services={}) {
       if(implementing(previous))return previous.goal
     }
   }
+  const sourceExists=db.prepare('SELECT 1 FROM tasks WHERE id=? AND project=?')
+  const teamMembers=db.prepare(`SELECT id,json_extract(body,'$.role') role,json_extract(body,'$.status') status
+    FROM tasks WHERE project=? AND json_extract(body,'$.parent')=? ORDER BY created DESC,rowid DESC`)
   function showTask(id){
     const t=detail(id),entry=running.get(id)
+    if(t.team&&!t.dispatch)t.members=teamMembers.all(path,id)
+    for(const m of t.memories||[])if(m.taskId&&!sourceExists.get(m.taskId,path))m.sourceDeleted=true
     Object.assign(t,currentResult(t))
     if(entry?.steer&&active(t)&&!t.question)t.canSteer=true
     if(t.previousId){
@@ -912,6 +960,7 @@ export function createStudio(dataDir, services={}) {
         return {id:root.id}
       }
       case 'history': return history(p)
+      case 'tasks.manage':return manageTasks(p)
       case 'editor.verify':case 'editor.result':case 'editor.cancel':return editor.dispatch(action,p)
       case 'acceptance.check': case 'acceptance.select':
       case 'acceptance.get': case 'acceptance.review': case 'acceptance.report': case 'acceptance.source': case 'acceptance.previews':
@@ -1045,6 +1094,9 @@ export function createStudio(dataDir, services={}) {
         const origin=profiles
         const inventory=await roleCatalog(origin,selected.map(k=>initial[k]))
         if(switching||p.path!==path||issue||origin!==profiles)throw Error('项目状态已变更，请刷新后重试')
+        // A deletion confirmed while the catalog was loading may have
+        // removed this conversation and all of its dependent turns.
+        if(history)detail(p.continueFrom)
         const settings=Object.fromEntries(selected.map(k=>{
           const profile=profiles.resolve(k,inventory)
           if(profile.revision!==initial[k].revision||(p.revisions&&p.revisions[k]!==profile.revision))throw Error('角色设置已更新，请刷新后重新发送')

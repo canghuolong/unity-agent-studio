@@ -78,7 +78,7 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,la
   if(tab===3)output.current?.scrollIntoView({block:'start'})
  }
  effect(()=>{if(tab===3)remember(true)},[tab])
- const sub=all.filter(x=>x.parent===t.id)
+ const sub=t.members||all.filter(x=>x.parent===t.id)
  const content=tab===1?t.diff:tab===2?t.result||t.error:null
  const disk=t.assessment?.changes
  return <>
@@ -86,7 +86,7 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,la
  {t.parent&&<button className="link" onClick={()=>go('lead',t.parent)}><ChevronLeft/>{t.dispatched?'返回主控派发':'查看团队任务'}</button>}
  <section className="card task">
  <div className="between"><span className="eyebrow">当前任务{t.round?' · 第 '+t.round+' 轮':''}</span><div className="row"><Status value={statusOf(t)}/>{finished&&<button className="option on" onClick={openReview}><CheckCheck/>{verdictNames[checked]||(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}</button>}{busy(t)&&!sim&&<button className="stop" onClick={stop}><Square size={11} fill="currentColor"/>停止{(t.parent&&!t.dispatched)||t.dispatch?.approvedAt?'整组':''}</button>}</div></div>
- <h2 className="prompt">{t.prompt}</h2><div className="meta"><Clock3/>{time(t.created,true)}<em/> {sim?'示例任务':t.local?'本机合成':t.dispatch?'主控任务派发':t.team?'团队协作':t.fullAccess?'完全权限':t.writable?'允许写入':'只读任务'}</div>
+ <h2 className="prompt">{t.prompt}</h2><div className="meta"><Clock3/>{time(t.created,true)}<em/> {sim?'示例任务':t.local?'本机合成':t.dispatch?'主控任务派发':t.team?'团队协作':t.fullAccess?'完全权限':t.writable?'允许写入':'只读任务'}{t.archived?' · 已归档':''}</div>
  {t.context&&<div className="am-snapshot">项目资料 v{t.context.revision} · {t.context.enabled} 条知识 · {t.context.hasRules?'已加载开发规范':'暂无开发规范'}</div>}
  {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''}
  {t.profile.serviceTier!==undefined&&' · 速度 '+speedLabel(t.profile.serviceTier,t.profile)} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
@@ -200,6 +200,8 @@ function App(){
  }
  const tasks=data?.tasks||[], current=tasks.find(t=>t.id===id&&t.role===role)||tasks.find(t=>t.role===role&&(role!=='lead'||!t.parent))||tasks.find(t=>t.role===role)
  const focus=ids.includes(page)?(id||current?.id):null
+ const currentFocus=useRef(null)
+ currentFocus.current=focus
  const detail=demo?sample.tasks[0]:item?.id===focus?item:null
  const reviewKey=JSON.stringify([currentPath,focus])
  const active=tasks.filter(t=>busy(t)&&(!t.parent||t.dispatched&&t.status==='running'))
@@ -299,6 +301,19 @@ function App(){
    epoch.current++
    setLive(prev=>prev?.path===currentPath?{...prev,desk:{...prev.desk,pins}}:prev)
  }
+ function clearTaskLinks(ids){
+   const affected=new Set(ids)
+   remember(prev=>Object.fromEntries(Object.entries(prev).filter(([,v])=>!affected.has(v.id))))
+   setItem(prev=>affected.has(prev?.id)?null:prev)
+ }
+ async function tasksChanged({ids,operation}){
+   const seq=++epoch.current
+   if(operation==='delete'||operation==='archive')clearTaskLinks(ids)
+   try{
+     const next=await rpc('state')
+     if(seq===epoch.current)setLive(prev=>prev?.path===next.path?next:prev)
+   }catch(e){fail('任务操作已完成，刷新工作台失败。'+e.message)}
+ }
  function selectRoute(key){
    choose(old=>({...old,[currentPath]:key}))
    plan(key==='plan');group(key==='team');addAudio(false);allow(null);fail('')
@@ -328,7 +343,15 @@ function App(){
       const next=await rpc('detail',{id:focus,path:state.path})
       if(seq===epoch.current)setItem(next)
     }
-  }catch(e){if(seq===epoch.current)fail(e.message)}finally{busyPoll.current=false}
+  }catch(e){
+    if(seq!==epoch.current)return
+    if(focus&&e.message==='当前项目没有这项任务'){
+      clearTaskLinks([focus])
+      if(currentFocus.current!==focus)return
+      go('history')
+      fail('任务已不存在，已返回任务记录。')
+    }else fail(e.message)
+  }finally{busyPoll.current=false}
  }
  effect(()=>{
   if(demo)return
@@ -445,13 +468,14 @@ function App(){
      record.files.some(f=>f.supplied)?'截图不会自动再次发送，需要读图时请在「知识与验收」中重新选择。':''].join(''))
    setTab(2);input.current?.focus()
  }
- const TaskList=({items})=><div className="card list">{items.map(t=><button key={t.id} onClick={()=>go(t.role,t.id)}>
+ const TaskList=({items,checkbox})=><div className={cls('card list',checkbox&&'task-records')}>{items.map(t=><React.Fragment key={t.id}>
+   {checkbox?.(t)}<button onClick={()=>go(t.role,t.id)}>
    <Icon role={t.role} size={16}/><div><strong>{t.prompt}</strong>
      <small>{roles[t.role][0]} Agent · {time(t.created,true)}{t.parent?' · 子任务':t.dispatchPhase?' · 主控派发':t.team?' · 团队协作':''}
        {t.fullAccess&&' · 完全权限'}{t.round&&' · 第 '+t.round+' 轮'}{t.hasConflicts&&<span className="parallel-badge"> · 文件冲突提醒</span>}
-       {t.status==='done'&&!t.outcome&&' · '+(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}
+       {t.status==='done'&&(!t.outcome||t.verdict==='skipped')&&' · '+(t.verdict==='accepted'?'上次验收通过':verdictNames[t.verdict]||'待验收')}
      </small><OutcomeLine task={t}/>
-   </div><Status value={statusOf(t)}/><ChevronRight/></button>)}
+   </div><Status value={statusOf(t)}/><ChevronRight/></button></React.Fragment>)}
    {!items.length&&<div className="empty"><ClipboardList/>当前项目暂无任务</div>}</div>
  const warning=(data.parallelRuns||[]).find(run=>run.conflicts.length)
  const Composer=<div className="composer">
@@ -542,7 +566,7 @@ function App(){
       <button className="link" onClick={()=>go(warning.role)}>查看任务</button>
     </div>}
     {producer.waiting||<ProducerEntry {...producer} open={()=>go('producer')}/>}
-    <DeskInbox key={currentPath} {...{data,roles,go,filter,setFilter,time}}/>
+    <DeskInbox key={currentPath} {...{data,roles,go,filter,setFilter,time,Sheet,tasksChanged}}/>
     {!currentPath&&<button className="ws-connect" onClick={openProject}><FolderOpen/><span>连接项目</span><small>载入独立的 Agent 配置、资料与历史</small><ChevronRight/></button>}
     {underway.length>0&&<><div className="between section-title"><h3>进行中</h3><small>{running.length} 项执行中</small></div><TaskList items={underway}/></>}
     <div className="between section-title"><h3>常用操作</h3>
@@ -569,7 +593,7 @@ function App(){
        </div>
        <small>新对话 · 不带入旧消息 · {data.platform==='darwin'?'⌘':'Ctrl'} + Enter 发送</small>
      </>}
-   </NewTask>:page==='history'?<Records key={currentPath} data={data} roles={roles} TaskList={TaskList} go={go}/>:page==='git'?<>
+   </NewTask>:page==='history'?<Records key={currentPath} {...{data,roles,TaskList,go,Sheet,tasksChanged}}/>:page==='git'?<>
     <div className="between title"><div><h1>项目变更</h1><p>{projectName(project)||'独立空间'}</p></div><button className="outline" onClick={openProject}><FolderOpen/>{project?'切换项目':'连接项目'}</button></div>
     {project?<section className="card task"><h3><GitBranch/>{project.git.branch||'无分支'}</h3><p>{project.git.reason||'工作区干净'} · {project.forceText?'Force Text':'未确认 Force Text'}</p>
     {project.git.files.length>0&&<pre>{project.git.files.join('\n')}</pre>}</section>:<div className="card empty"><FolderGit2/>连接 Unity 项目后可查看 Git 状态</div>}

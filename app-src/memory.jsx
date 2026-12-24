@@ -13,7 +13,8 @@ export function MemoryTrace({task,go}){
   if(!task.memories?.length)return null
   return <details className="mm-trace"><summary>已带入项目记忆 · {task.memories.length}</summary>
     {task.memories.map(m=><div className="mm-line" key={m.id}>
-      <button className="link" onClick={()=>go(m.role,m.taskId)}>{m.title}<ArrowUpRight/></button>
+      {m.sourceDeleted?<span>{m.title} · 来源任务已删除</span>:
+        <button className="link" onClick={()=>go(m.role,m.taskId)}>{m.title}<ArrowUpRight/></button>}
       <small>{m.reason} · 来源验收 v{m.version}</small>
     </div>)}
   </details>

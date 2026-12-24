@@ -190,9 +190,11 @@ export function InboxPage({initialId,path,go,dirty,Sheet,apply,count}){
       }}/>
     </div>:store&&<div className="card empty"><Inbox/><strong>暂无待审核候选</strong><p>可从已完成的任务提名知识，或在发送前允许 Agent 提出候选。</p></div>}
     {!!past.length&&<section className="card wf-history"><h3>最近审核</h3>{past.map(row=>
-      <button key={row.id} onClick={()=>go(row.role,row.taskId)} title="查看来源任务">
+      <button key={row.id} disabled={row.sourceDeleted} onClick={()=>go(row.role,row.taskId)}
+        title={row.sourceDeleted?'来源任务已删除':'查看来源任务'}>
         <span>{row.status==='approved'?'已批准':'已驳回'}</span><strong>{row.title}</strong>
-        <small>{row.note||nameOf(row.role)} · {new Date(row.reviewed).toLocaleDateString('zh-CN')}</small><ChevronRight/></button>
+        <small>{row.note||nameOf(row.role)} · {new Date(row.reviewed).toLocaleDateString('zh-CN')}</small>
+        {row.sourceDeleted?<small>来源任务已删除</small>:<ChevronRight/>}</button>
     )}</section>}
   </>
 }
