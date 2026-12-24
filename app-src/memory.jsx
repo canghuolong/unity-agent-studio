@@ -53,7 +53,7 @@ export function ReviewMemory({task,record,go}){
       {item||record.hasMemory?<button className="link" onClick={()=>go('memory',task.id)}>查看项目记忆<ChevronRight/></button>:
         <button className="link" disabled={busy} onClick={extract}>从本次验收提炼</button>}
     </div>
-    {item&&<small>{item.status==='pending'?'经验已提名，等待你审核。':'已按验收证据提炼，保存在本机。'}</small>}
+    {item&&<small>{item.status==='pending'?'经验已提名，等待你审核。':'已根据验收记录提炼，保存在本机。'}</small>}
     {(error||record.memoryNotice||item?.notice)&&<p className="warning" role="alert">{error||record.memoryNotice||item?.notice}</p>}
   </div>
 }

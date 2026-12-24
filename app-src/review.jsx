@@ -11,6 +11,8 @@ import {actionLabels} from './goal'
 
 export const verdictNames={pending:'待验收',accepted:'验收通过',insufficient:'证据不足',changes:'需修改',stale:'需复验'}
 const decisions={pass:'通过',fail:'未通过',insufficient:'证据不足'}
+const needsReason=status=>status==='fail'||status==='insufficient'
+const evidenceHints={pass:'验收依据（选填）',fail:'请说明未通过的原因（必填）',insufficient:'请说明缺少哪些证据（必填）'}
 
 export function OutcomeLine({task}){
   if(!task?.outcome)return null
@@ -190,7 +192,10 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
   const call=(name,payload={})=>rpc('acceptance.'+name,{id:task.id,path:task.path,version:record?.version,...payload})
   const conflict=!!draft&&!!record&&draft.version!==record.version
   const items=draft?.items||record?.items||[]
-  const filled=record?.criteria.every((_,i)=>items[i]?.status&&items[i]?.evidence?.trim())
+  const filled=record?.criteria.every((_,i)=>{
+    const item=items[i]
+    return item?.status==='pass'||(needsReason(item?.status)&&item.evidence?.trim())
+  })
   const allPass=filled&&items.every(i=>i.status==='pass')
   // The server includes retained failures, matching retests and linked members.
   // An individual attachment may belong to an older run.
@@ -316,7 +321,7 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
       <EditorEvidence task={task} file={file}/>
     </div>)}
     {failedTests&&<p className="warning">存在未全部通过的测试，暂不能验收通过。</p>}
-    <h3 className="wf-subtitle">逐项核对 <small>每项都要说明证据或缺失原因</small></h3>
+    <h3 className="wf-subtitle">逐项核对 <small>通过时依据选填，未通过或证据不足时须填写原因</small></h3>
     {conflict&&<p className="warning">验收记录已变更，请点击重新核对后复查草稿。</p>}
     <DraftStatus editor={editor} state={progress} disabled={busy}
       discard={async()=>{await editor.discard();fail('');report('')}}/>
@@ -349,7 +354,7 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
             <SourceLink task={task} Sheet={Sheet} entry={entry} revision={record.revision}/>
           </div>}
           <textarea aria-label={num+'证据'} maxLength={800} rows={2} value={value.evidence||''} onChange={e=>patch(i,{evidence:e.target.value})}
-            placeholder="填写实测结果、截图位置或需要补充的证据"/>
+            required={needsReason(value.status)} placeholder={evidenceHints[value.status]||'填写验收依据或原因'}/>
         </div>
       })}
     </fieldset>
@@ -367,7 +372,7 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
         <strong>{new Date(h.at).toLocaleString('zh-CN')} · {verdictNames[h.verdict]}</strong>
         {h.fingerprint&&<p>当时的变更指纹 · {h.fingerprint}</p>}
         {h.tests?.map((run,j)=><p key={j}>运行编号 {run.runId} · 来源任务 {run.taskId} · {run.sha256}</p>)}
-        {h.items.map((item,k)=><p key={k}>{k+1}. {decisions[item.status]} · {item.evidence}</p>)}
+        {h.items.map((item,k)=><p key={k}>{k+1}. {decisions[item.status]}{item.evidence&&' · '+item.evidence}</p>)}
       </div>)}</details>}
   </div>
 }

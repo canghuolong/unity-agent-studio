@@ -14,6 +14,7 @@ const generic=new Set(['交付结果符合任务要求','试听音效，确认�
 function extractFacts(task,r){
   const conclusions=r.items.map((value,i)=>{
     const label=line(r.criteria[i].label)
+    if(!value.evidence)return label+' · 通过'
     return (generic.has(label)?'':label+' · ')+line(value.evidence)
   })
   const title=short(line(task.prompt)||nameOf(task.role)+'经验',72)

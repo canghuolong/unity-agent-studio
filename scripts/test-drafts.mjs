@@ -1,5 +1,35 @@
-import {browserStudio,test,assert} from './studio-browser.mjs'
+import {browserStudio,workspace,test,assert} from './studio-browser.mjs'
 import {fixture,interrupt} from '../plugins/unity-agent-studio/tests/delivery-fixture.mjs'
+
+test('a review needs reasons only for failed or insufficient criteria',async t=>{
+  const w=workspace(t)
+  await w.open(w.a)
+  const task=await w.run({criteria:['触发点正确','提示清晰']})
+  await browserStudio(t,w,async({page,button})=>{
+    await page.locator('.desk-open').filter({hasText:task.prompt}).click()
+    const accept=button('确认验收'),reject=button('记录退回')
+    const second=page.getByLabel('第 2 项结论'),proof=page.getByLabel('第 2 项证据')
+    await page.getByLabel('第 1 项结论').selectOption('pass')
+    assert.ok(await accept.isDisabled()&&await reject.isDisabled())
+    for(const status of ['fail','insufficient']){
+      await second.selectOption(status)
+      assert.ok(await proof.evaluate(el=>el.required))
+      await proof.fill('  ')
+      assert.ok(await reject.isDisabled()&&await accept.isDisabled())
+      await proof.fill('请补充截图')
+      assert.ok(await reject.isEnabled()&&await accept.isDisabled())
+    }
+    await proof.fill('')
+    await second.selectOption('pass')
+    assert.equal(await proof.evaluate(el=>el.required),false)
+    assert.ok(await accept.isEnabled()&&await reject.isDisabled())
+    await accept.click()
+    await page.getByText('已记录 · 验收通过').waitFor()
+    await page.locator('.wf-past summary').click()
+    assert.equal(await page.locator('.wf-past p').first().innerText(),'1. 通过')
+    assert.equal((await w.send('acceptance.get',{path:w.a,id:task.id})).verdict,'accepted')
+  })
+})
 
 test('drafts survive an immediate close, restart and reload, open from one plan, and can be discarded without running',async t=>{
   const w=await fixture(t),id=w.next.id

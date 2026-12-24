@@ -19,6 +19,15 @@ function tools(w){
   const propose=async item=>send('memory.propose',{id:item.id,revision:item.revision})
   return {send,list,verdict,configure,propose}
 }
+test('acceptance without evidence records the passed criterion in project memory',async t=>{
+  const w=workspace(t)
+  await w.open(w.a)
+  const {list,verdict}=tools(w)
+  await verdict(await w.run(),[{status:'pass',evidence:''}])
+  const [item]=await list()
+  assert.equal(item.body,'交付结果符合任务要求 · 通过')
+})
+
 test('only human-accepted attached tasks generate local sourced lessons; nothing silently enters knowledge or another request',async t=>{
   const w=workspace(t,{run:async()=>({result:'原始答复中的无关内容 secret-X'})})
   await w.open(w.a)

@@ -8,7 +8,7 @@ import {implementationLog,assessDevelopment,developmentReport,implementing,revie
 
 const labels={pending:'待验收',accepted:'验收通过',changes:'需修改',insufficient:'证据不足',stale:'需复验',
   pass:'通过',fail:'未通过'}
-const validText=(s,n)=>typeof s==='string'&&!!s.trim()&&s.length<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(s)
+const validText=(s,n,allowBlank=false)=>typeof s==='string'&&(allowBlank||!!s.trim())&&s.length<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(s)
 export function criteriaFor(input) {
   if(input===undefined)return []
   if(!Array.isArray(input)||input.length>10||!input.every(item=>validText(item,180)&&!/\r|\n/.test(item)))
@@ -60,9 +60,11 @@ function snapshot(t,record,documents) {
 function evaluate(state,p) {
   if(!Array.isArray(p.items)||p.items.length!==state.criteria.length)throw Error('请逐条核对验收标准')
   const items=p.items.map(item=>{
-    if(!['pass','fail','insufficient'].includes(item?.status)||!validText(item.evidence,800))
-      throw Error('每项都需选择结论并填写证据或缺失原因')
-    return {status:item.status,evidence:item.evidence.trim()}
+    if(!['pass','fail','insufficient'].includes(item?.status))throw Error('请为每项选择验收结论')
+    const {status,evidence=''}=item
+    if(!validText(evidence,800,status==='pass'))
+      throw Error('验收依据最多 800 字，未通过或证据不足时必须填写原因')
+    return {status,evidence:evidence.trim()}
   })
   const verdict=items.some(e=>e.status==='fail')?'changes':items.some(e=>e.status==='insufficient')?'insufficient':'accepted'
   if(verdict==='accepted'){
@@ -108,6 +110,7 @@ function deliveryReport(r){
 }
 
 function report(t,r) {
+  const conclusion=item=>labels[item.status]+(item.evidence?' · '+item.evidence:'')
   const lines=['# 任务验收报告','','- 任务 ID '+t.id,'- 角色 '+t.role,
     '- 结论 '+labels[r.verdict],'- 生成时间 '+new Date().toISOString(),
     '- 任务 '+t.prompt,'- 交付摘要指纹 SHA-256 '+digest(t.result)]
@@ -146,7 +149,7 @@ function report(t,r) {
   lines.push(...deliveryReport(r),'','## 验收标准','')
   r.criteria.forEach((c,i)=>{
     const outcome=r.items[i]
-    lines.push('- '+c.label+(c.entryId?' / '+c.entryId:'')+' · '+(outcome?labels[outcome.status]+' · '+outcome.evidence:'尚未核对'))
+    lines.push('- '+c.label+(c.entryId?' / '+c.entryId:'')+' · '+(outcome?conclusion(outcome):'尚未核对'))
   })
   lines.push('','## 运行证据','')
   const {commands,unity,sounds,skipped}=r.automated
@@ -175,7 +178,7 @@ function report(t,r) {
   if(!r.history.length)lines.push('暂无人工结论。')
   for(const h of r.history) {
     lines.push('- '+new Date(h.at).toISOString()+' · '+labels[h.verdict])
-    h.items.forEach((item,i)=>lines.push('  - '+(i+1)+' · '+labels[item.status]+' · '+item.evidence))
+    h.items.forEach((item,i)=>lines.push('  - '+(i+1)+' · '+conclusion(item)))
     if(h.selection)lines.push('  - 当时选定的组合 '+h.selection.hash,...selectionLines(h.selection))
     if(h.fingerprint)lines.push('  - 人工核对时的变更指纹 '+h.fingerprint)
     for(const run of h.tests||[])lines.push('  - 测试 '+run.runId+' · 任务 '+run.taskId+' · '+run.sha256)

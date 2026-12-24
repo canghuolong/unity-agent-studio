@@ -16,7 +16,32 @@ const xml=(failed=0)=>'<test-run id="2" total="2" passed="'+(2-failed)+'" failed
   '" skipped="0" inconclusive="0" result="'+(failed?'Failed':'Passed')+'"></test-run>'
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
 
-test('a result is not human acceptance, every criterion needs evidence and stale reviews cannot overwrite another window',async t=>{
+test('only passed criteria can omit evidence, including in mixed reviews',async t=>{
+  const w=workspace(t)
+  await w.open(w.a)
+  const task=await w.run({criteria:['触发点正确','提示清晰']})
+  const blank={status:'pass',evidence:''}
+  const {version}=await review(w,task)
+  for(const status of ['fail','insufficient']){
+    for(const evidence of [undefined,'','  \n']){
+      await assert.rejects(commit(w,task,version,[pass,{status,evidence}],{decision:'return'}),/依据|证据|原因/)
+    }
+  }
+  for(const evidence of [null,1,'a'.repeat(801),'\x00']){
+    await assert.rejects(commit(w,task,version,[pass,{status:'pass',evidence}]))
+  }
+  const returned=await commit(w,task,version,[blank,{status:'fail',evidence:'文字被截断'}],{decision:'return'})
+  assert.equal(returned.verdict,'changes')
+  const accepted=await commit(w,task,returned.version,[{status:'pass'},{status:'pass',evidence:'  '}])
+  assert.equal(accepted.verdict,'accepted')
+  assert.deepEqual(accepted.items,[blank,blank])
+  const {markdown}=await w.send('acceptance.report',{path:w.a,id:task.id})
+  assert.match(markdown,/^- 触发点正确 · 通过$/m)
+  assert.match(markdown,/^  - 2 · 通过$/m)
+  assert.match(markdown,/文字被截断/)
+})
+
+test('a result is not human acceptance and stale reviews cannot overwrite another window',async t=>{
   const w=workspace(t)
   await w.open(w.a)
   const task=await w.run({criteria:['触发点正确','提示清晰']})
@@ -25,7 +50,7 @@ test('a result is not human acceptance, every criterion needs evidence and stale
   const first=await review(w,task)
   assert.equal(first.verdict,'pending')
   assert.deepEqual(first.criteria.map(c=>c.label),['触发点正确','提示清晰'])
-  for(const invalid of [[],[pass],[pass,{...pass,evidence:' '}],[pass,{...pass,status:'insufficient'}],
+  for(const invalid of [[],[pass],[pass,{...pass,status:'insufficient'}],
     [pass,{...pass,status:'fail'}],[pass,{...pass,status:'unknown'}]]){
     await assert.rejects(commit(w,task,first.version,invalid))
   }
