@@ -5,7 +5,8 @@ import {ReviewMedia} from './review-media'
 import {DeliverySummary,FinalVersions} from './delivery'
 import {stopSounds} from './sound'
 import {DraftStatus,openDraft,useDraft} from './drafts'
-import {accessChoices,nameOf,reworkInputs} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {accessChoices,architectureWriters,nameOf,reworkInputs} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {architectureImpact} from '../plugins/unity-agent-studio/lib/architecture-impact.mjs'
 import {outputFor} from '../plugins/unity-agent-studio/lib/goals.mjs'
 import {GoalSummary} from './goal'
 
@@ -124,20 +125,47 @@ function QuickChange({source,task,data,rows,patch,mode,change,blocked,history}){
   </>
 }
 
+const pausedForArchitecture=task=>!!task.architectureRisk||task.dispatch.tasks.some(r=>
+  r.architecturePaused||r.role==='architect'&&r.blocked)
+function architecturePlan(task,rows){
+  const paused=pausedForArchitecture(task)
+  const requests=rows.map((row,i)=>({...task.dispatch.tasks[i],...row}))
+  const existing=requests.find(r=>r.role==='architect')
+  const writers=task.goal?.kind==='implementation'||requests.some(r=>r.action!=='keep'&&['write','full'].includes(r.access))
+    ?architectureWriters(requests,task.goal):[]
+  const impact=writers.length&&architectureImpact({goal:task.goal,rows:requests})
+  const required=paused||!!writers.length&&(!!existing||['review','required'].includes(impact.level))
+  return {paused,existing,writers,impact,required}
+}
+// Persist exactly the role and dependencies that the user will approve.
+// Adding a new member is represented by a flag, never an arbitrary task row.
+function includeReview(task,form){
+  const {existing,required,writers}=architecturePlan(task,form.rows)
+  if(required){
+    form.architectureReview=true
+    if(existing)form.rows=form.rows.map(r=>r.role!=='architect'?r:{...r,action:'revise',access:'read',
+      feedback:r.action==='revise'?r.feedback:r.feedback||'结合本轮需求与风险依据重新检查架构方案，明确能否实施。'})
+  }else if(!writers.length)delete form.architectureReview
+  return form
+}
+
 function initialRework({task,data,history,draft,source,linked}){
+  const paused=pausedForArchitecture(task)
   const rows=task.dispatch.tasks.map((row,i)=>{
-    const role=row.role,agent=data.agents[role],retry=row.status!=='done'
+    const role=row.role,agent=data.agents[role],retry=row.status!=='done'||row.architecturePaused||
+      paused&&(role==='architect'||role===task.architectureRisk?.role)
     const item=draft?.items?.[i],suggest=item?.status&&item.status!=='pass'
     const chosen=history.selection?.picks.find(p=>p.role===role)
     const full=!retry&&agent?.access==='full'&&row.kind==='implementation'&&row.access==='full'&&
       task.goal?.targets.some(t=>t.role===role&&t.action!=='preserve')
-    const r={role,action:'keep',sourceId:chosen?.taskId||row.id,feedback:'',
+    const r={role,action:'keep',sourceId:paused?row.id:chosen?.taskId||row.id,feedback:'',
       access:agent?.access==='isolated'?'isolated':full?'full':'read',
       ...(role==='audio'&&{renderAudio:true,clipIndex:String(chosen?.clipIndex??''),refineOnly:false})}
-    if(linked){
+    if(paused&&!retry)return r
+    if(linked&&!paused){
       const next=linked.find(s=>s.role===role)
       if(next)Object.assign(r,{action:next.action,feedback:next.feedback})
-    }else if(source){
+    }else if(source&&!paused){
       if(source.role===role)Object.assign(r,{action:'revise',sourceId:source.id,
         ...(role==='audio'&&{clipIndex:String(source.clipIndex),refineOnly:true})})
     }else if(retry||suggest&&agent){
@@ -147,8 +175,8 @@ function initialRework({task,data,history,draft,source,linked}){
     }
     return r
   })
-  return {mode:source?'edit':linked?'linked':'advanced',rows,useMemory:!!data.memorySettings?.recall,
-    ...(source&&{quick:{role:source.role,edition:source.edition}})}
+  return includeReview(task,{mode:paused?'advanced':source?'edit':linked?'linked':'advanced',rows,useMemory:!!data.memorySettings?.recall,
+    ...(source&&!paused&&{quick:{role:source.role,edition:source.edition}})})
 }
 
 function ReworkForm(props){
@@ -159,12 +187,16 @@ function ReworkForm(props){
   const saved=progress.value
   const form=saved||initial
   const {rows,useMemory}=form
+  const {paused,existing,writers,impact,required}=architecturePlan(task,rows)
+  const adding=form.architectureReview&&!existing
   const linked=form.mode==='linked'
   const mode=linked||advanced?'advanced':form.mode
   const recovery=task.status!=='done'
   const [busy,lock]=useState(false),[error,fail]=useState('')
   const stale=JSON.stringify(approved)!==JSON.stringify(grant(data))
   const selected=rows.filter(r=>r.action!=='keep')
+  const needAccess=paused&&selected.some(r=>r.access==='read'&&writers.includes(r.role)&&
+    task.goal?.targets?.some(t=>t.role===r.role&&t.action!=='preserve'))
   const recombine=rows.some((r,i)=>r.sourceId!==task.dispatch.tasks[i].id)
   const earlier=history.items.filter(r=>r.status==='done'||r.id===task.id)
   const current=history.latestId===task.id
@@ -177,11 +209,12 @@ function ReworkForm(props){
     <button className="primary" onClick={()=>go('lead',history.latestId)}>前往最新版</button></div>
   const blocked=rows.some((r,i)=>r.action==='keep'?r.sourceId===task.dispatch.tasks[i].id&&task.dispatch.tasks[i].status!=='done':!data.agents[r.role])
   const disabled=busy||stale||progress.stale||progress.clearing||!!progress.error||blocked||
+    required&&!form.architectureReview||needAccess||
     (!selected.length&&!recombine&&!recovery)||selected.some(r=>!r.feedback.trim())
   function update(patch,options){
     const next={...form,...(advanced&&form.quick&&{mode:'advanced'}),...patch}
     if(!['edit','preview'].includes(next.mode))delete next.quick
-    editor.write(next,options)
+    editor.write(includeReview(task,next),options)
     fail('')
   }
   function patch(role,next){
@@ -206,7 +239,8 @@ function ReworkForm(props){
       if(advanced&&form.quick)update({mode:'advanced'})
       const draftRevision=saved?await editor.flush():undefined
       const {id}=await rpc('dispatch.rework',{...approved,path:task.path,id:task.id,version:task.dispatch.version,
-        approved:true,tasks:reworkInputs(rows),useMemory,deliveryVersion:history.deliveryVersion,draftRevision})
+        approved:true,tasks:reworkInputs(rows),useMemory,deliveryVersion:history.deliveryVersion,draftRevision,
+        ...(form.architectureReview&&{architectureReview:true})})
       go('lead',id)
     }catch(e){fail(e.message);lock(false)}
   }
@@ -220,6 +254,22 @@ function ReworkForm(props){
       discard={async()=>{await editor.discard();close()}}/>
     {props.existing&&<small>已恢复之前的返工草稿。要改用新来源，请先核对并放弃此草稿，再重新选择。</small>}
     <fieldset disabled={busy||progress.stale||progress.clearing}>
+    {(paused||writers.length>0)&&<div className="rw-source">
+      {paused&&<>
+        <strong>架构风险待复评</strong>
+        <p>{task.architectureRisk?.reason||'前置架构方案尚未通过。'}</p>
+        {task.architectureRisk?.evidence&&<p>{task.architectureRisk.evidence}</p>}
+        {task.architectureReview?.summary&&<p>主控建议　{task.architectureReview.summary}</p>}
+      </>}
+      {existing?<strong>架构师将重新评估 · 只读</strong>:
+        <label className="dp-share"><input type="checkbox" checked={!!form.architectureReview}
+          disabled={required||mode==='preview'} onChange={e=>update({architectureReview:e.target.checked})}/>
+          新增架构师 · 只读评估</label>}
+      {impact&&['required','review'].includes(impact.level)&&<p>{impact.reason}</p>}
+      {required&&!form.architectureReview&&<button type="button" className="link" onClick={()=>update({architectureReview:true})}>纳入本轮架构复评</button>}
+      {form.architectureReview&&writers.length>0&&<p>{writers.map(nameOf).join('、')}等待架构师通过后再执行。保留项不会重复运行。</p>}
+      {needAccess&&<p className="warning">恢复任务不会沿用上次的写入权限，请在下方核对实施角色的本轮权限。</p>}
+    </div>}
     {mode!=='advanced'?<QuickChange {...{source,task,data,rows,patch,mode,blocked,history}} change={mode=>update({mode})}/>:<>
     {recovery?<div className="dl-advice">保留已完成的交付。核对未交付成员、权限和已写入的文件，审核后生成新版本。</div>:
       linked?<div className="dl-advice">{selected.length?'已带入关联返工建议。复验会等待修改完成。':'已带入选定的历史交付，默认只运行主控汇总。'}请确认处理方式、权限和要求。</div>:
@@ -233,18 +283,19 @@ function ReworkForm(props){
         <div className="rw-line">
           <strong>{title} Agent</strong>
           <select className="wf-select" aria-label={title+'处理方式'} value={r.action}
+            disabled={paused||role==='architect'&&required}
             onChange={e=>patch(role,{action:e.target.value,refineOnly:false})}>
             <option value="keep" disabled={!selectedSource}>保留交付</option>
             <option value="revise" disabled={!data.agents[role]}>要求修改</option>
-            <option value="retest" disabled={!data.agents[role]}>修改后复验</option>
+            {role!=='architect'&&<option value="retest" disabled={!data.agents[role]}>修改后复验</option>}
           </select>
-          {(sources.length>1||sources.length===1&&sources[0][0]!==row.id)&&<select className="wf-select" aria-label={title+'交付来源'} value={r.sourceId}
+          {!paused&&role!=='architect'&&(sources.length>1||sources.length===1&&sources[0][0]!==row.id)&&<select className="wf-select" aria-label={title+'交付来源'} value={r.sourceId}
             onChange={e=>patch(role,{sourceId:e.target.value,clipIndex:'',refineOnly:false})}>
             {!sources.some(([id])=>id===row.id)&&<option value={row.id}>本轮未交付</option>}
             {sources.map(([id,v])=><option key={id} value={id}>第 {v.edition} 版 · {id.slice(0,6)}</option>)}
           </select>}
           {r.action!=='keep'&&<select className="wf-select" aria-label={title+'本轮权限'} value={r.access}
-            disabled={!!outputFor(task.goal,role)&&r.access==='read'} onChange={e=>patch(role,{access:e.target.value})}>
+            disabled={role==='architect'||!!outputFor(task.goal,role)&&r.access==='read'} onChange={e=>patch(role,{access:e.target.value})}>
             {accessChoices(data.agents[role]?.access).map(k=><option key={k} value={k}>{!task.path&&k==='read'?'独立目录':labels[k]}</option>)}
           </select>}
         </div>
@@ -276,7 +327,7 @@ function ReworkForm(props){
     {selected.some(r=>r.access==='full')&&<p className="warning">完全权限的角色可联网并读写工作目录外的文件。{data.parallelFullAccess?'并行已开启，请避免修改相同文件。':''}</p>}
     {(error||stale)&&<p role="alert" className="warning">{stale?'项目资料、权限或并行设置已变更，请关闭后重新核对。':error}</p>}
     <div className={'rw-line'+(linked?' dl-footer':'')}>
-      <small>保留 {rows.length-selected.length} 项 · 重跑 {selected.length} 项 · 主控汇总 1 次</small>
+      <small>保留 {rows.length-selected.length} 项 · 重跑 {selected.length} 项{adding?' · 新增架构复评 1 项':''} · 主控汇总 1 次</small>
       {mode==='preview'&&<button className="link" disabled={busy||progress.stale} onClick={()=>update({mode:'edit'})}>返回修改</button>}
       {mode==='edit'?<button className="primary" disabled={disabled} onClick={()=>update({mode:'preview'})}>预览返工清单</button>:
         <button className="primary" disabled={disabled} onClick={submit}><Send/>{busy?'正在派发…':recovery?selected.length?'确认恢复执行':'仅重新汇总':!selected.length&&recombine?'汇总所选版本':'一键返工'}</button>}
@@ -400,7 +451,7 @@ export function Editions({shortcut,consume,task,data,go,Sheet,draft,mediaRevisio
   }
   return <>
     {recovery?<div className="rw-bar rw-recover">
-      <small>本轮已中断 · 已交付 {task.dispatch.tasks.filter(r=>r.status==='done').length} / {task.dispatch.tasks.length} 项。恢复前需审核清单。</small>
+      <small>{pausedForArchitecture(task)?'架构风险待复评':'本轮已中断'} · 已交付 {task.dispatch.tasks.filter(r=>r.status==='done'&&!r.architecturePaused).length} / {task.dispatch.tasks.length} 项。恢复前需审核清单。</small>
       <button className="outline" onClick={()=>show(pending?'审核返工':'恢复任务')}><RotateCcw/>{pending?'继续审核返工':'恢复任务'}</button>
     </div>:<>
       <div className="rw-bar">

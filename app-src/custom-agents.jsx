@@ -1,13 +1,14 @@
 import React,{useState} from 'react'
 import {Archive,ArchiveRestore,Plus} from 'lucide-react'
 import {rpc} from './bridge'
+import {customLabel} from '../plugins/unity-agent-studio/lib/role-id.mjs'
 
 export const ProjectRoles=React.createContext({})
 export function catalogFor(builtin,custom=[]){
   const roles={...builtin}
   for(const {role,base,name} of custom){
     const [group,icon,,color,suggestion]=builtin[base]
-    roles[role]=[name,icon,'项目自定义 · '+group+'方向',color,suggestion]
+    roles[role]=[customLabel(role)||name,icon,'项目自定义 · '+group+'方向',color,suggestion]
   }
   return roles
 }
@@ -42,11 +43,11 @@ export function Roster({path,role,allRoles,items,Sheet,disabled,dirty,apply}){
         <div className="right"><button disabled={busy} onClick={()=>show('')}>取消</button>
           <button className="primary" disabled={busy||!name.trim()} onClick={()=>commit()}>创建并配置</button></div>
       </div>:dialog==='archive'?<>
-        <p>从项目团队移除「{current?.name}」。历史记录和配置会保留，恢复前不能再派发给它。</p>
+        <p>从项目团队移除「{customLabel(current?.role)}」。历史记录和配置会保留，恢复前不能再派发给它。</p>
         <div className="right"><button onClick={()=>show('')}>取消</button><button className="primary" disabled={busy||!current} onClick={()=>commit(current)}>确认归档</button></div>
       </>:<div className="ca-form">{archived.map(item=><div key={item.role} className="between">
-        <strong>{item.name} Agent</strong>
-        <button className="outline" aria-label={'恢复'+item.name} disabled={busy} onClick={()=>commit(item)}><ArchiveRestore/>恢复配置</button>
+        <strong>{customLabel(item.role)} Agent</strong>
+        <button className="outline" aria-label={'恢复'+customLabel(item.role)} disabled={busy} onClick={()=>commit(item)}><ArchiveRestore/>恢复配置</button>
       </div>)}</div>}
       {error&&<div className="notice warning" role="alert">{error}</div>}
     </Sheet>}

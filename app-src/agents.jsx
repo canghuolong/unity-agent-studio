@@ -54,6 +54,7 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
  const [query,search]=useState(''),[notice,report]=useState(''),[error,fail]=useState(''),[modal,show]=useState('')
  const [only,filter]=useState(false),[source,from]=useState(''),[raw,transfer]=useState('')
  const ids=Object.keys(allRoles),name=allRoles[role][0],panel=useRef(),active=useRef(false),selectedRole=useRef(role)
+ const architect=role==='architect'
  selectedRole.current=role
  const current=data?.profiles[role], form=drafts[role]||current,dirty=!!current&&!same(current,form)
  const stale=current&&Math.max(current.revision,meta?.[role]?.revision??0)>form.revision
@@ -114,7 +115,8 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
     sample.mcp=sample.mcp.filter(name=>name!=='unityMCP')
    }
    if(sample.access==='isolated'&&(sample.pipeline||sample.mcp.length))throw Error('独立目录不能启用项目工具')
-   fields(sample);show('');report(legacy?'已将旧版 Unity 连接替换为 Unity CLI，请检查后保存':'配置已填入草稿，请检查后保存')
+   if(architect)sample.access='read'
+   fields(sample);show('');report(architect?'已填入草稿，架构师保持只读项目权限。':legacy?'已将旧版 Unity 连接替换为 Unity CLI，请检查后保存':'配置已填入草稿，请检查后保存')
  }
  const roleBar=<div className="am-roles" aria-label="切换要编辑的角色">{ids.map(k=><button key={k} disabled={saving} aria-pressed={role===k} onClick={()=>open(k)}><Icon role={k}/><span className="ca-label" title={allRoles[k][0]}>{allRoles[k][0]}</span>{drafts[k]&&!same(drafts[k],data?.profiles[k])&&<i/>}</button>)}</div>
  const locked=wait||saving
@@ -209,8 +211,8 @@ export function Agents({items,applyRoster,role,allRoles,Icon,Sheet,selectRole,me
       </label>})}{!mcp.length&&<p>没有找到已启用的 MCP 服务。</p>}</div>
       <div className="am-note"><Info/>工作台按项目路径匹配编辑器。已选工具不可用时，任务会报告错误。</div>
    </>:<><div className="between"><label>执行权限</label><small>当前选择 · {accessNames[form.access]}</small></div>
-     <div className="am-access">{options.map(([k,C,desc])=><label key={k} className={'am-check mode'+(k==='full'?' am-full':'')+(form.access===k?' chosen':'')}><C/><div><strong>{accessNames[k]}</strong><small>{desc}</small></div><input type="radio" name="access" value={k} checked={form.access===k} onChange={()=>{if(k==='isolated'&&(toolCount||selectedProject))show('isolate');else fields({access:k})}}/></label>)}</div>
-     <div className="am-note"><LockKeyhole/>团队协作和截图复核始终只读。Git 和 Force Text 检查只限制普通写入，完全权限下仅作提醒。工具按「工具」页配置。</div>
+     <div className="am-access">{options.filter(([k])=>!architect||k==='read').map(([k,C,desc])=><label key={k} className={'am-check mode'+(k==='full'?' am-full':'')+(form.access===k?' chosen':'')}><C/><div><strong>{accessNames[k]}</strong><small>{desc}</small></div><input type="radio" name="access" value={k} checked={form.access===k} disabled={architect} onChange={()=>{if(k==='isolated'&&(toolCount||selectedProject))show('isolate');else fields({access:k})}}/></label>)}</div>
+     <div className="am-note"><LockKeyhole/>{architect?'内置架构师始终只读。它负责评估设计并交付方案，由程序在获批范围内实施。':'团队协作和截图复核始终只读。Git 和 Force Text 检查只限制普通写入，完全权限下仅作提醒。工具按「工具」页配置。'}</div>
    </>}
   </fieldset>
   <footer className="am-footer">

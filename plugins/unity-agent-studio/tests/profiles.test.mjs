@@ -38,6 +38,25 @@ test('offline defaults do not need a catalog and all returned lists are independ
   assert.deepEqual(store.resolve('code'), store.defaults().code)
 })
 
+test('architect profiles ignore stale write grants and retain independent model settings',t=>{
+  const {db}=fixture(t)
+  const upgraded={...roles,architect:'架构师。分析设计。'}
+  db.prepare('INSERT INTO role_profiles VALUES (?,?,?)').run('architect',4,JSON.stringify({...choice(),access:'full'}))
+  const global=createProfiles(db,upgraded)
+  const project=createProfiles(db,upgraded,'/game')
+  for(const scope of [global,project]){
+    assert.deepEqual(scope.all().architect,{...choice(),revision:4})
+    assert.equal(scope.resolve('architect',catalog()).access,'read')
+    assert.equal(scope.all().code.access,'write')
+    assert.throws(()=>scope.save('architect',{...choice(),access:'write'},4,catalog()),/只读/)
+  }
+  const revised={...choice(),prompt:'核对共享数据和存档',effort:'low'}
+  project.save('architect',revised,4,catalog())
+  assert.deepEqual(project.all().architect,{...revised,revision:5})
+  assert.deepEqual(global.all().architect,{...choice(),revision:4})
+  assert.equal(project.reset('architect',5).access,'read')
+})
+
 test('old profiles inherit Codex speed without a database rewrite, explicit Standard survives a restart', t => {
   const { db, store } = fixture(t)
   const { serviceTier, ...legacy } = store.defaults().code

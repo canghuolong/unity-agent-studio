@@ -102,6 +102,28 @@ test('role scoping and explicit selection only narrow active material, preservin
   assert.doesNotMatch(w.calls.at(-1).prompt,/rule-sound/)
 })
 
+test('architecture material is scoped to the architect, never implicitly loaded by a fixed team',async t=>{
+  const w=workspace(t)
+  await w.open(w.a)
+  const initial=await doc(w)
+  const file=join(w.a,'docs','schema.md')
+  writeFileSync(file,'# 兼容\n旧存档保留物品编号')
+  const entries=[{...entry('schema',['architect']),sources:['docs/schema.md#兼容']}]
+  await w.send('context.save',{...initial,path:w.a,entries})
+  const job=await w.run({role:'architect',prompt:'分析物品编号',knowledgeIds:['schema']})
+  assert.equal(job.context.enabled,1)
+  assert.match(w.calls[0].prompt,/旧存档保留物品编号/)
+  assert.equal(w.calls[0].writable,false)
+  assert.equal(w.calls[0].proposeKnowledge,undefined)
+  await assert.rejects(w.run({role:'code',knowledgeIds:['schema']}),/知识/)
+  writeFileSync(file,'# 已更名\n旧存档保留物品编号')
+  await assert.rejects(w.run({role:'architect',prompt:'分析物品编号'}),/schema/)
+  const team=await w.run({role:'lead',team:true})
+  assert.equal(team.status,'done')
+  assert.equal(w.calls.length,8)
+  for(const turn of w.calls.slice(1))assert.doesNotMatch(turn.prompt,/rule-schema/)
+})
+
 test('missing Markdown blocks only the tasks that would include it',async t=>{
   const w=workspace(t)
   await w.open(w.a)

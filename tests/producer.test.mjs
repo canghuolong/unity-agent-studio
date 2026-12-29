@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {recommend,scenes} from '../app-src/producer.mjs'
+import {previewWorkflow,recommend,scenes} from '../app-src/producer.mjs'
 import {specialties} from '../app-src/specialties.mjs'
 import {gameWorkflows} from '../plugins/unity-agent-studio/lib/game-workflows.mjs'
 import {criteriaFor} from '../plugins/unity-agent-studio/lib/acceptance.mjs'
@@ -176,4 +176,47 @@ test('a goal excluding a required deliverable never silently proposes a template
     assert.ok(plan.prompt.includes(goal))
     assert.match(plan.reason,/排除/)
   }
+})
+
+test('quick and automatic modes keep existing interfaces local but send contract changes to lead planning',()=>{
+  for(const mode of ['quick','auto']){
+    const local=recommend({goal:'新增每日签到系统，复用现有计时、存档和发奖接口',mode},true)
+    assert.equal(local.route,'code')
+    assert.equal(local.calls,1)
+    assert.equal(local.architecture,null)
+    const goal='修改共享发奖接口'
+    const routed=recommend({goal,mode},true)
+    assert.equal(routed.route,'plan')
+    assert.equal(routed.architecture.level,'required')
+    assert.equal(routed.kind,'implementation')
+    assert.ok(routed.prompt.startsWith(goal))
+    assert.ok(!routed.writable&&!routed.access)
+  }
+  const review=recommend({goal:'新增每日签到系统，需评估是否修改现有接口',mode:'quick'},true)
+  assert.equal(review.route,'plan')
+  assert.equal(review.architecture.level,'review')
+  const advisory=recommend({goal:'仅分析修改共享发奖接口的方案，不修改代码',mode:'quick'},true)
+  assert.equal(advisory.kind,'report')
+  assert.equal(advisory.calls,1)
+  assert.equal(advisory.architecture,null)
+})
+
+test('architecture preview shows the additional call and dependencies without editing the original template',()=>{
+  const source=gameWorkflows.find(s=>s.id==='skill')
+  const original=structuredClone(source)
+  const goal='修改共享发奖接口并接入技能系统'
+  const plan=recommend({goal,mode:'standard',scene:'skill'},true)
+  assert.equal(plan.route,'workflow')
+  assert.equal(plan.calls,source.tasks.length+2)
+  assert.equal(plan.workflow.id,source.id)
+  assert.equal(plan.workflow.revision,source.revision)
+  assert.equal(plan.workflow.tasks.filter(t=>t.role==='architect').length,1)
+  assert.ok(plan.workflow.tasks.find(t=>t.role==='code').dependsOn.includes('architect'))
+  assert.ok(plan.workflow.tasks.every(t=>!t.access))
+  const repeated=previewWorkflow(plan.workflow,goal)
+  assert.deepEqual(repeated.tasks,plan.workflow.tasks)
+  assert.deepEqual(source,original)
+  assert.deepEqual(previewWorkflow(source,'只调整技能冷却时间').tasks,source.tasks)
+  const noWriter=previewWorkflow({tasks:source.tasks.filter(t=>t.role==='art')},goal)
+  assert.match(noWriter.warning,/实施/)
 })

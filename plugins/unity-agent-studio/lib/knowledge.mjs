@@ -5,7 +5,7 @@ import {digest} from './evidence.mjs'
 import {outputFor} from './goals.mjs'
 
 import {customName} from './role-id.mjs'
-export const roleIds=['lead','design','code','art','audio','test','review']
+export const roleIds=['lead','design','architect','code','art','audio','test','review']
 const roleOK=role=>roleIds.includes(role)||!!customName(role)
 export function scopeOf(values) {
   if(values===undefined)return {}

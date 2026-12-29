@@ -48,14 +48,14 @@ test('dev overlay detects source changes while the first draft is unsaved', asyn
   assert.equal(existsSync(draft.file),false)
 })
 
-test('upgrading six existing profiles preserves project choices and adds audio with a separate read-only default',async t=>{
+test('upgrading six existing profiles adds separate read-only audio and architect defaults without changing project choices',async t=>{
   const w=workspace(t,{development:true})
   await w.open(w.a)
   const {profiles}=await w.send('agents',{path:w.a,scope:'project'})
   await w.send('agent.save',{path:w.a,scope:'project',role:'art',revision:0,config:{...profiles.art,prompt:'旧版项目美术偏好'}})
   const db=new DatabaseSync(join(w.profile,'studio.sqlite'))
   try {
-    db.prepare("DELETE FROM project_role_profiles WHERE project=? AND role='audio'").run(w.a)
+    db.prepare("DELETE FROM project_role_profiles WHERE project=? AND role IN ('audio','architect')").run(w.a)
     assert.equal(db.prepare('SELECT count(*) n FROM project_role_profiles WHERE project=?').get(w.a).n,6)
   }finally{db.close()}
   w.restart()
@@ -65,5 +65,8 @@ test('upgrading six existing profiles preserves project choices and adds audio w
   assert.equal(next.profiles.audio.access,'read')
   assert.equal(next.profiles.audio.revision,0)
   assert.deepEqual(next.profiles.audio.mcp,[])
+  assert.equal(next.profiles.architect.access,'read')
+  assert.equal(next.profiles.architect.revision,0)
+  assert.deepEqual(next.profiles.architect.mcp,[])
   assert.equal(existsSync(join(w.a,'.unity-agent')),false)
 })

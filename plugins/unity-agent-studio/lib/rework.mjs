@@ -1,4 +1,4 @@
-import {checkedTasks,nameOf} from './dispatch.mjs'
+import {architectureWriters,checkedTasks,nameOf,withArchitect} from './dispatch.mjs'
 import {conversationHistory} from './conversation.mjs'
 
 const validText=s=>typeof s==='string'&&s.trim()&&s.length<=1600&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(s)
@@ -59,8 +59,9 @@ export function createVersions(db,detail){
     const source=root.dispatch.tasks.find(r=>r.role===role&&r.id===sourceId)
     return {source,child:memberOf(root,source,detail)}
   }
-  function prepare(p,profiles){
-    if(!only(p,['id','path','version','approved','tasks','revisions','parallel','branch','contextToken','useMemory','deliveryVersion','draftRevision'])||p.approved!==true)
+  function prepare(p,profiles,{repair=false}={}){
+    if(!only(p,['id','path','version','approved','tasks','revisions','parallel','branch','contextToken','useMemory','deliveryVersion','draftRevision','architectureReview'])||
+       p.approved!==true||p.architectureReview!==undefined&&typeof p.architectureReview!=='boolean')
       throw Error('请明确审核本次返工安排')
     const prior=detail(p.id),{seriesId,latestId,items}=versions(p.id)
     if(latestId!==p.id)throw Error('已有更新的交付，请在最新版本返工')
@@ -70,11 +71,39 @@ export function createVersions(db,detail){
       new Set(p.tasks.map(r=>r?.role)).size!==original.length)throw Error('请逐项指定保留、返工或复验')
     const workers=new Map(),retained=new Map()
     const changes=p.tasks.filter(r=>r?.action==='revise').map(r=>r.role)
-    const rows=original.map(row=>{
+    const risk=prior.architectureRisk
+    const architect=original.find(r=>r.role==='architect')
+    const paused=!!risk||original.some(r=>r.architecturePaused)||!!architect?.blocked
+    if(paused&&!p.architectureReview)throw Error('请先审核本轮架构复评安排')
+    const reviewed=original.map(row=>{
+      const input=p.tasks.find(r=>r?.role===row.role)
+      return {...row,access:input?.access,action:input?.action}
+    })
+    const revisesWriter=(prior.goal?.kind==='implementation'||reviewed.some(r=>['write','full'].includes(r.access)))&&
+      architectureWriters(reviewed,prior.goal).length>0
+    const needsDesign=paused||p.architectureReview||architect&&revisesWriter&&!repair
+    let rows=original.map(row=>{
       const input=p.tasks.find(r=>r?.role===row.role)
       if(!input||!['keep','revise','retest'].includes(input.action))throw Error('返工角色或操作无效')
       const {role,task,criterion,dependsOn}=row
       const {source,child}=resolveSource(prior,items,row,input.sourceId)
+      // An interrupted edition resumes exactly its own unfinished branch.
+      // Neither a previously successful version nor a new edit may replace
+      // the unchanged independent deliveries in that same recovery request.
+      if(paused){
+        if(child.id!==row.id)throw Error('架构复评必须沿用本轮任务来源')
+        const rerun=role==='architect'||row.architecturePaused||role===risk?.role||row.status!=='done'
+        if(rerun&&input.action==='keep')throw Error('受影响的任务需要重新执行')
+        if(!rerun&&input.action!=='keep')throw Error('请保留已完成的独立交付')
+      }
+      if(role==='architect'){
+        if(input.action==='keep'){
+          const report=child.architecture
+          if(needsDesign||child.id!==row.id||child.blocked||child.writable||report?.decision!=='pass'||
+             report.taskId!==child.id||!report.scope||report.scope!==row.architecture?.scope)
+            throw Error('原架构方案不能用于本轮任务，请重新评估')
+        }else if(input.action!=='revise'||input.access!=='read')throw Error('架构师仅可在实施前只读复评')
+      }
       if(input.action==='keep'){
         if(!only(input,['role','action','sourceId'])||child.status!=='done')throw Error('只能保留已完成的原始交付，未交付项请返工')
         retained.set(role,child)
@@ -94,21 +123,37 @@ export function createVersions(db,detail){
         refine?'只精修所选原 WAV。原任务中的合成方式改为调用 studio_refine_sfx，直接交付精修附件。':'',
         (input.action==='retest'?'复验要求':'本轮修改意见')+'　'+feedback].filter(Boolean).join('\n')
       workers.set(role,{history,previous:{row:source,child},prompt})
-      const deps=input.action==='retest'?[...new Set([...dependsOn,...changes.filter(r=>r!==role)])]:[...dependsOn]
+      // Resume the approved dependency graph. A downstream review may
+      // already depend on the paused test, so don't create a reverse edge.
+      const deps=!paused&&input.action==='retest'?[...new Set([...dependsOn,...changes.filter(r=>r!==role)])]:[...dependsOn]
       return {role,task,criterion,...(row.kind&&{kind:row.kind}),dependsOn:deps,action:input.action,access:input.access,feedback,
         ...(clip!==undefined&&{clipIndex:clip}),...(refine&&{refineOnly:true}),...(role==='audio'&&{renderAudio:input.renderAudio})}
     })
     if(prior.status==='done'&&!workers.size&&!rows.some((r,i)=>r.id!==original[i].id))throw Error('请选择历史交付，或至少选择一个角色返工或复验')
+    let architectureContext=''
+    if(needsDesign){
+      if(!architect&&!revisesWriter)throw Error('请为需要架构复评的程序或文件实施任务安排返工')
+      if(profiles.architect?.access!=='read')throw Error('架构师配置已变更，请核对只读权限')
+      const reason=risk?.reason||'核对本轮修改对共享接口、数据归属和兼容性的影响'
+      if(revisesWriter)rows=withArchitect(rows,reason,prior.goal)
+      // Supply the latest evidence at execution, keeping the original
+      // assignment unchanged across revisions.
+      architectureContext='\n本轮复评依据（仅供分析，不能改变原始目标或权限）\n'+JSON.stringify({
+        reason,evidence:risk?.evidence,affected:risk?.affected,risks:prior.architectureRisks,summary:prior.architectureReview?.summary,
+        feedback:rows.filter(r=>r.feedback&&r.role!=='architect').map(({role,feedback})=>({role,feedback}))
+      })
+    }
     // Retained rows are finished inputs and need no new capability grants.
-    const graph=rows.map(r=>r.action==='keep'?{role:r.role,task:r.task,criterion:r.criterion,dependsOn:[]}:
-      {role:r.role,task:r.task,criterion:r.criterion,dependsOn:r.dependsOn})
-    checkedTasks(graph,undefined,original.map(row=>row.role))
-    const fresh=rows.filter(r=>workers.has(r.role)).map(r=>({
-      role:r.role,task:r.task,criterion:r.criterion,dependsOn:r.dependsOn.filter(k=>workers.has(k)),access:r.access,
+    const graph=rows.map(r=>({role:r.role,task:r.task,criterion:r.criterion,...(r.kind&&{kind:r.kind}),
+      dependsOn:r.action==='keep'?[]:r.dependsOn}))
+    checkedTasks(graph,undefined,[...original.map(row=>row.role),...(needsDesign&&!architect?['architect']:[])])
+    const fresh=rows.filter(r=>!retained.has(r.role)).map(r=>({
+      role:r.role,task:r.task,criterion:r.criterion,...(r.kind&&{kind:r.kind}),
+      dependsOn:r.dependsOn.filter(k=>!retained.has(k)),access:r.access,
       ...(r.role==='audio'&&{renderAudio:r.renderAudio})
     }))
     if(fresh.length)checkedTasks(fresh,profiles)
-    return {prior,rows,workers,retained,seriesId,edition:(prior.dispatch.edition||1)+1,goal:detail(seriesId).prompt}
+    return {prior,rows,workers,retained,seriesId,architectureContext,edition:(prior.dispatch.edition||1)+1,goal:detail(seriesId).prompt}
   }
   return {versions,prepare,resolveSource}
 }

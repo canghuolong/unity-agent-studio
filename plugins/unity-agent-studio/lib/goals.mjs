@@ -8,7 +8,10 @@ const phased=/(?:然后|后|并|再|接着|最终|还要)\s*(?:立即|实际|直
 const remove=/(?:删除|删掉|移除|清除|去掉|彻底清理|一点不留|\b(?:delete|remove)\b)/i
 const verification=/^(?:请|帮我|只读|仅|只|先|麻烦|\s)*(?:检查|验证|核对|复核|审查|审阅|评审|跑测试|回归测试|测试|review\b|verify\b)/i
 const implement=/(?:实际|直接|落地)?(?:实施|实现|写入项目|改代码|改项目|修复|新增|添加|重构)|(?:修改|调整|优化|改动|改为|改成|清理|接入|开发|制作|改造).{0,48}(?:Assets[\\/]|Packages[\\/]|ProjectSettings[\\/]|代码|脚本|工程|项目|模块|配置|文件|组件|玩法|功能|系统|界面|入口|技能|脚本|打击感|场景)|(?:做|开发)一套.+系统|\b(?:implement|fix|refactor)\b/i
-const positive=text=>text.replace(/(?:不要|禁止|无需|不得|不必|不能|不需要|不允许|别|不)(?:再|直接|实际)?(?:删除|删掉|移除|清除|去掉|清理|修改|修复|实现|新增|改动|开发|实施)/g,'')
+const changeContract=/(?:修改|改动|调整|变更|改变|替换|迁移|改造|重写|升级|重做|改成|改为|拆分|合并|更新|重新划分|统一)[^，。；\n]{0,40}(?:接口|API\b|数据归属|所有权|模块边界|依赖方向|框架|架构|存档|序列化(?:格式|字段)|物品编号)/i
+const newFoundation=/(?:从零|从头|从0)(?:开始)?(?:搭建|创建|新建|开发|实现|构建)[^，。；\n]{0,32}(?:项目|工程|框架|架构|游戏)|(?:创建|新建|搭建)[^，。；\n]{0,14}(?:新|Unity\s*|游戏)(?:工程|项目)|(?:让|使|将)[^，。；\n]{0,24}(?:共用|共享|统一)[^，。；\n]{0,12}(?:数据|状态|编号|存档)/i
+const changeContractEn=/^(?:please\s+)?(?:change|modify|replace|update|migrate|move|create|build)\b.{0,48}\b(?:apis?|interfaces?|framework|saves?|save format|save data|data ownership|new (?:unity )?project)\b/i
+const positive=text=>text.replace(/(?:不要|禁止|无需|不得|不必|不能|不需要|不允许|别|不)(?:再|直接|实际)?(?:删除|删掉|移除|清除|去掉|清理|修改|修复|实现|新增|改动|开发|实施|调整|变更|改变|替换|迁移|改造|重写|升级|重做|改成|改为|拆分|合并|更新|重新划分|统一|创建|新建|搭建|让|使|将)/g,'')
 
 // Producer guidance appended below the request describes the specialist or
 // the planning step. It must not change the user's requested deliverable.
@@ -55,7 +58,8 @@ export function inferKind(prompt){
   if(phased.test(request))return 'implementation'
   if(/^(?:请|帮我|先|想问|麻烦|\s)*(?:如何|怎么|能否|分析|评估|梳理|设计|讨论|给出|提供|列出|解释|咨询)|(?:方案|建议|分析|计划|清单)[？?。]?$/.test(request))return 'report'
   const intent=positive(request)
-  return remove.test(intent)||implement.test(intent)?'implementation':'report'
+  return remove.test(intent)||implement.test(intent)||changeContract.test(intent)||
+    newFoundation.test(intent)||changeContractEn.test(intent)?'implementation':'report'
 }
 
 const field=(s,max)=>typeof s==='string'&&s.trim()&&s.length<=max&&!/[\x00-\x1f\x7f]/.test(s)
@@ -80,6 +84,7 @@ export function suggestOutputs(goal,rows){
 }
 
 export function assignment(row,agents,goal,safe=false){
+  if(row.role==='architect')return {task:'',criterion:'',dependsOn:[],...row,access:'read',kind:'report'}
   const choices=accessChoices(agents[row.role]?.access)
   const file=goal.kind==='implementation'&&goal.targets.some(t=>t.role===row.role&&t.action!=='preserve')
   const kind=row.kind||((file||outputFor(goal,row.role))?'implementation':['test','review'].includes(row.role)?'verification':'report')
@@ -180,6 +185,9 @@ function checkOutputs(request,outputs,rows,edits){
 export function validateGoal(goal,rows){
   const {original,kind,targets,tests,criteria}=goal
   const outputs=checkedOutputs(goal.outputs)
+  if(rows.some(r=>r.role==='architect'&&(r.kind!==undefined&&r.kind!=='report'||r.access!==undefined&&r.access!=='read'))||
+    targets.some(t=>t.role==='architect')||outputs.some(o=>o.role==='architect'))
+    throw Error('架构师仅能以只读权限交付架构方案，不能负责文件或知识目标')
   const request=requestOf(original)
   if(!goalKinds.includes(kind)||!request)throw Error('请确认原始目标和交付类型')
   if(kind!=='implementation'){

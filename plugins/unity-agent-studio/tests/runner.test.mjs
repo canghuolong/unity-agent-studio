@@ -612,6 +612,79 @@ test('cancelled Unity CLI queries never reply to a stopped turn', async t => {
   assert.ok(!sent.some(m => m.id === 75));
 });
 
+const riskTool = 'studio_report_architecture_risk';
+const risk = { reason: '共享接口变化', evidence: '两个模块调用同一接口', affected: ['ISave', 'Assets/Save.cs'] };
+
+test('architecture reporting is opt-in, bound to the current turn, and cannot request permissions', async t => {
+  const invalid = [
+    { threadId: 'other' }, { turnId: 'other' }, { namespace: 'foreign' },
+    ...[{ access: 'full' }, { reason: ' ' }, { evidence: '' }, { affected: undefined },
+      { affected: 'ISave' }, { affected: [null] }, { affected: [' '] }, { affected: ['ISave\0'] },
+      { affected: Array(33).fill('ISave') }].map(change => ({ arguments: { ...risk, ...change } })),
+  ];
+  const reports = [], replies = [];
+  const { run, sent } = fixture(t, {
+    turn({ output }) {
+      invalid.forEach((change, index) => output(call(100 + index, { tool: riskTool, arguments: risk, ...change })));
+      output(call(200, { tool: riskTool, arguments: { ...risk, affected: [] } }));
+      output(call(201, { tool: riskTool, arguments: risk }));
+    },
+    toolReply({ id, result, emit }) {
+      replies.push([id, result.success]);
+      if (replies.length === invalid.length + 2) complete(emit);
+    },
+  });
+  await run({ reportArchitectureRisk: async report => { await Promise.resolve(); reports.push(report); } });
+  const start = sent.find(m => m.method === 'thread/start').params;
+  assert.equal(start.sandbox, 'read-only');
+  assert.deepEqual(start.dynamicTools.map(tool => tool.name), [riskTool]);
+  assert.deepEqual(start.dynamicTools[0].inputSchema.required, ['reason', 'evidence', 'affected']);
+  assert.equal(start.dynamicTools[0].inputSchema.additionalProperties, false);
+  assert.deepEqual(reports, [{ ...risk, affected: [] }]);
+  assert.deepEqual(replies.filter(([, success]) => success), [[200, true]]);
+});
+
+test('architecture risk interrupts writing once and keeps the workspace reserved until the CLI closes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const controller = new AbortController(), hold = Promise.withResolvers(), kill = t.mock.fn();
+  const reports = [];
+  const { run, sent } = fixture(t, {
+    holdClose: hold.resolve,
+    turn({ output, child }) {
+      child.kill = kill;
+      output(call(78, { tool: riskTool, arguments: { ...risk, evidence: '存档依赖 token=private' } }));
+      output(call(79, { tool: riskTool, arguments: risk }));
+    },
+  });
+  let settled = false;
+  const pending = run({ writable: true, signal: controller.signal, reportArchitectureRisk(report) {
+    reports.push(report);
+    controller.abort();
+  } });
+  const result = assert.rejects(pending, { name: 'AbortError' }).finally(() => { settled = true; });
+  const close = await hold.promise;
+  t.mock.timers.tick(6000);
+  await new Promise(resolve => setImmediate(resolve));
+  const early = settled;
+  close();
+  await result;
+  assert.equal(early, false);
+  assert.equal(kill.mock.callCount(), 1);
+  assert.deepEqual(reports, [{ ...risk, evidence: '存档依赖 token=[已隐藏凭据]' }]);
+  assert.equal(sent.filter(m => m.method === 'turn/interrupt').length, 1);
+  assert.ok(!sent.some(m => m.id === 78 || m.id === 79));
+});
+
+test('a failed architecture risk record stops the writer instead of continuing without a report', async t => {
+  const { run, sent } = fixture(t, {
+    turn: ({ output }) => output(call(80, { tool: riskTool, arguments: risk })),
+    toolReply: ({ emit }) => complete(emit),
+  });
+  await assert.rejects(run({ writable: true, reportArchitectureRisk() { throw new Error('private'); } }), /架构风险/);
+  assert.ok(sent.some(m => m.method === 'turn/interrupt'));
+  assert.doesNotMatch(JSON.stringify(sent), /private/);
+});
+
 
 test('sound and lesson tools are explicit, bounded to a turn, and cannot be used as Unity CLI requests',async t=>{
   const replies=[]
@@ -624,6 +697,7 @@ test('sound and lesson tools are explicit, bounded to a turn, and cannot be used
     {tool:'studio_render_sfx',arguments:{...spec,path:'outside.wav'}},
     {tool:'studio_propose_knowledge',arguments:{...lesson,enabled:true}},
     {tool:'unity_console_status',arguments:{}},
+    {tool:riskTool,arguments:risk},
     {tool:'studio_render_sfx',arguments:spec},
     {tool:'studio_propose_knowledge',arguments:lesson}
   ]
@@ -638,7 +712,7 @@ test('sound and lesson tools are explicit, bounded to a turn, and cannot be used
   const start=sent.find(m=>m.method==='thread/start').params
   assert.equal(start.sandbox,'read-only')
   assert.deepEqual(start.dynamicTools.map(t=>t.name).sort(),['studio_propose_knowledge','studio_render_sfx'])
-  assert.deepEqual(replies.sort((a,b)=>a[0]-b[0]).map(r=>r[1]),[false,false,false,false,false,false,true,true])
+  assert.deepEqual(replies.sort((a,b)=>a[0]-b[0]).map(r=>r[1]),[false,false,false,false,false,false,false,true,true])
 })
 
 const game = { name: 'opengame', tools: ['openmotion_list_skills', 'openmotion_get_skill'] };
@@ -913,7 +987,7 @@ test('a repair proposal disables command execution, agents and outside tools and
   assert.deepEqual(turn.outputSchema,outputSchema)
   assert.equal(turn.input.length,1)
   assert.equal(turn.input[0].text,prompt)
-  for(const grant of [{writable:true},{askUser:()=>{}},{pipeline:()=>{}},{readDelivery:()=>{}},{skills:[{}]},
+  for(const grant of [{writable:true},{askUser:()=>{}},{pipeline:()=>{}},{readDelivery:()=>{}},{reportArchitectureRisk:()=>{}},{skills:[{}]},
     {mcp:[{}]},{instructions:'run other tools'},{outputSchema:undefined}])
     await assert.rejects(run({proposalOnly:true,outputSchema,...grant}),/只读修改建议/)
   assert.equal(spawn.mock.calls.length,1)

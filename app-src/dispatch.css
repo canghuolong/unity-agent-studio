@@ -12,6 +12,9 @@
 .dp-brief p,.dp-brief>small{white-space:pre-wrap}
 .dp-brief p{color:var(--ink);margin:6px 0 3px}
 .dp-info{padding:6px 10px;border-radius:8px;color:var(--purple);background:var(--soft);font-size:12px}
+.dp-architecture{display:grid;justify-items:start;gap:5px;margin:8px 0;padding:12px 14px;border-radius:9px;background:var(--soft);font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.dp-architecture strong,.dp-state.paused{color:var(--purple)}
+.dp-architecture .outline{font-size:13px;padding:5px 10px;margin-top:3px}
 .dp-row,.dp-actions,.dp-add,.dp-deps{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .dp-heading,.dp-confirm{padding:18px 22px}
 .dp-heading .dp-row>svg{color:var(--purple)}

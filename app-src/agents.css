@@ -23,7 +23,10 @@
 .am-current{font-size:12px;color:var(--dim);margin:0 0 7px;max-width:100%;padding:6px 4px;white-space:normal;text-align:left}
 .am-current:hover{color:var(--purple)}
 .am-snapshot{font-size:12px;color:var(--dim);margin-top:10px}
-.am-roles{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px}
+.task .am-architecture{display:grid;gap:6px;margin-top:12px;overflow-wrap:anywhere}
+.task .am-architecture .link{justify-self:start}
+.am-roles{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:7px}
+@media(max-width:1080px){.am-roles{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .am-roles button{font-size:13px;position:relative;padding:8px 5px;gap:7px;border:1px solid var(--line);background:var(--card);color:var(--dim);border-radius:10px;font-weight:550}
 .am-roles .avatar{height:25px;width:25px;border-radius:7px}
 .am-roles .avatar svg{width:16px;height:16px}
@@ -147,6 +150,6 @@
 .role-slot>button:first-child,.am-roles button{min-width:0}
 .role-slot .ca-label,.am-roles .ca-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .am-scope:has(.ca-actions){flex-wrap:wrap;gap:8px}
-.am-roles:has(:nth-child(8)){grid-template-columns:repeat(auto-fit,minmax(min(106px,100%),1fr))}
+.am-roles:has(> :nth-child(9)){grid-template-columns:repeat(auto-fit,minmax(min(106px,100%),1fr))}
 .am-roles button .avatar,.role-slot .avatar{flex-shrink:0}
 .ca-archived{margin-top:12px;padding:16px}

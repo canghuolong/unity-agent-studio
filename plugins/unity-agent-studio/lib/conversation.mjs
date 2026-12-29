@@ -13,7 +13,7 @@ const numbered=items=>items.length===1?items[0]:items.map((v,i)=>(i+1)+'. '+v).j
 
 // The resolver and the live turn handle never leave the running task. A saved
 // question is for display and recovery only, never a reason to restart a turn.
-export function connectConversation(entry,{save,log,targets}){
+export function connectConversation(entry,{save,log,targets,reviewInput}){
   const {t,controller}=entry
   const stopped=()=>controller.signal.aborted||t.status!=='running'
   const remember=text=>{
@@ -49,6 +49,9 @@ export function connectConversation(entry,{save,log,targets}){
         if(stopped()||requestId!==id)throw Error('问题已更新或过期，请检查当前任务')
         if(!Array.isArray(answers)||answers.length!==items.length)throw Error('请逐项填写回复')
         const values=answers.map(input)
+        // Check only after validating the live request. Aborting here rejects
+        // the pending question through its regular cancellation handler.
+        if(reviewInput?.(numbered(values),items.map(({question},i)=>({question,answer:values[i]}))))return
         release()
         log(t,'已回复，继续执行')
         remember(numbered(values))
@@ -61,6 +64,7 @@ export function connectConversation(entry,{save,log,targets}){
     if(!entry.steer||stopped())throw Error('当前任务无法接收补充，请稍后再试或在结束后继续对话')
     if(entry.sending||revision!==(t.dialogue?.length||0))throw Error('消息正在发送或对话已更新，请核对后再发')
     const text=input(message),context=entry.commentary
+    if(reviewInput?.(text))return
     entry.sending=true
     try{
       await entry.steer(text)

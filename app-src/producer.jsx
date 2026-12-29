@@ -66,7 +66,7 @@ function DirectionPicker({person,selected,pick}){
 }
 
 function Preview({plan,Icon,data}){
-  const {workflow,person,reason,criteria,calls,active}=plan
+  const {workflow,person,reason,criteria,calls,active,architecture}=plan
   const independent=!data.path||data.agents?.[person?.role||'lead']?.access==='isolated'
   const mode=modes.find(([key])=>key===active)[1]
   return <>
@@ -74,6 +74,8 @@ function Preview({plan,Icon,data}){
     <div aria-live="polite">
       <h2>{workflow?.name||person?.name||'主控拆解'}</h2>
       <p>{reason}</p>
+      {architecture&&<p className="dp-info">{architecture.reason}。{architecture.level==='required'?'程序等待架构师通过方案后再实施。':
+        workflow?'请在审核清单时核对并补齐架构依赖。':'主控会判断是否需要架构师。'}</p>}
       <p>交付类型 · {kindLabels[plan.kind]}{plan.kind==='implementation'&&
         (person?'。在新任务中核对写入权限，填写目标文件和必测项。':'。派发前请确认实施人、写入权限、目标文件和必测项。')}</p>
     </div>
@@ -91,9 +93,9 @@ function Preview({plan,Icon,data}){
         criteria.map(c=><p key={c}><Check/>{c}</p>)}
     </div>
     <div className="pr-cost">
-      <strong>预计调用 Codex {calls?calls+' 次':'3–8 次'}</strong>
+      <strong>预计调用 Codex {calls?calls+' 次':architecture?.level==='required'?'4–9 次':'3–9 次'}</strong>
       <small>{workflow?'生成清单 0 次，审核派发后每位成员 1 次，主控汇总 1 次。':
-        person?'只填入草稿，确认发送后运行一次。':'发送后先只读拆解 1 次，审核后运行 1–6 位成员并汇总 1 次。'}</small>
+        person?'只填入草稿，确认发送后运行一次。':'主控拆解和汇总各 1 次，普通成员最多 6 位，需要架构师时再加 1 次。'}</small>
     </div>
   </>
 }
@@ -159,7 +161,7 @@ export function Producer({value,update,data,go,Icon,prepare,status,clearing,flus
         {card&&<div className="pr-block"><h3>参数调整卡</h3><TuningCard value={tuning} onChange={next=>change({tuning:next})}/></div>}
         {plan.person&&!card&&<DirectionPicker person={plan.person} selected={specialty} pick={id=>change({mode:'quick',specialty:id})}/>}
         <SkillSuggestions {...{inventory,plan,goal,roles,manageSkill}}/>
-        {!plan.person&&<button className="link pr-single" onClick={()=>change({mode:'quick'})}><UserRound/>改用快速模式，指定专业方向</button>}
+        {!plan.person&&!plan.architecture&&<button className="link pr-single" onClick={()=>change({mode:'quick'})}><UserRound/>改用快速模式，指定专业方向</button>}
       </fieldset>
       <section className="card pr-preview" aria-label="执行方案">
         {(!goal.trim()&&!card&&!scene&&!specialty&&mode==='auto')?

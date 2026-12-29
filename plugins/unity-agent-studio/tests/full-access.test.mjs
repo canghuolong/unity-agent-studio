@@ -6,6 +6,7 @@ import {workspace} from './workspace.mjs'
 import {roleIds} from '../lib/knowledge.mjs'
 
 const branch='feat/example'
+const configurable=roleIds.filter(role=>role!=='architect')
 async function setAccess(w,role,access,path=w.a) {
   const scope=path?'project':'global'
   const profile=(await w.send('agents',{path,scope})).profiles[role]
@@ -15,13 +16,14 @@ const authorized=(role,revision=1)=>({role,branch,writable:true,fullAccess:true,
   revisions:{[role]:revision},renderAudio:false})
 const spec={preset:'coin',durationMs:300,pitch:1,level:60,seed:75}
 
-test('all seven roles can send full-access tasks directly and share one reminder per project',async t=>{
+test('the seven configurable roles can send full-access tasks directly and share one reminder per project',async t=>{
   const w=workspace(t)
   await w.open(w.a)
   const initial=await w.send('state')
-  assert.equal(roleIds.length,7)
+  assert.equal(roleIds.length,8)
+  assert.equal(configurable.length,7)
   assert.equal(initial.fullAccessUsed,false)
-  for(const role of roleIds){
+  for(const role of configurable){
     assert.equal(initial.agents[role].access,role==='code'?'write':'read')
     const result=await setAccess(w,role,'full')
     assert.equal(result.agents[role].access,'full')
@@ -29,7 +31,7 @@ test('all seven roles can send full-access tasks directly and share one reminder
     assert.equal(readonly.profile.access,'read')
     assert.equal(w.calls.at(-1).writable,false)
     assert.notEqual(w.calls.at(-1).fullAccess,true)
-    assert.equal((await w.send('state')).fullAccessUsed,role!==roleIds[0])
+    assert.equal((await w.send('state')).fullAccessUsed,role!==configurable[0])
     const task=await w.run(authorized(role))
     assert.equal((await w.send('state')).fullAccessUsed,true)
     assert.equal(task.status,'done')
@@ -52,7 +54,8 @@ test('all seven roles can send full-access tasks directly and share one reminder
   assert.equal(state.tasks.filter(t=>t.fullAccess).length,7)
   assert.equal(state.fullAccessUsed,true)
   assert.equal((await w.send('history',{path:w.a})).items.filter(t=>t.fullAccess).length,7)
-  for(const role of roleIds)assert.equal(state.agents[role].access,'full')
+  for(const role of configurable)assert.equal(state.agents[role].access,'full')
+  assert.equal(state.agents.architect.access,'read')
   const {profile}=await w.send('agent.reset',{path:w.a,scope:'project',role:'audio',revision:1})
   assert.equal(profile.access,'read')
   assert.equal((await w.send('state')).agents.test.access,'full')
@@ -62,6 +65,21 @@ test('all seven roles can send full-access tasks directly and share one reminder
   assert.equal(fresh.fullAccessUsed,false)
   await w.open(w.a)
   assert.equal((await w.send('state')).fullAccessUsed,true)
+})
+
+test('the built-in architect rejects escalated profiles and forged write grants',async t=>{
+  const w=workspace(t)
+  const role='architect'
+  for(const path of ['',w.a]){
+    if(path)await w.open(path)
+    for(const access of ['isolated','write','full']){
+      await assert.rejects(setAccess(w,role,access,path),/只读/)
+    }
+  }
+  await assert.rejects(w.run(authorized(role,0)))
+  await assert.rejects(w.run({role,branch,writable:true}))
+  assert.equal(w.calls.length,0)
+  assert.equal((await w.send('state')).fullAccessUsed,false)
 })
 
 test('standalone full access starts in scratch, preserves current projects and seeds new projects from global choices',async t=>{
@@ -164,7 +182,7 @@ test('last-minute changes are advisory for full access, but a different target i
 test('team collaboration and visual review stay read only even with full profiles',async t=>{
   const w=workspace(t,{run:async req=>{if(req.renderSound)await req.renderSound(spec);return {result:'只读结果'}}})
   await w.open(w.a)
-  for(const role of roleIds)await setAccess(w,role,'full')
+  for(const role of configurable)await setAccess(w,role,'full')
   await assert.rejects(w.run({...authorized('lead'),team:true}))
   const task=await w.run({role:'lead',team:true,includeAudio:true})
   assert.equal(task.status,'done')

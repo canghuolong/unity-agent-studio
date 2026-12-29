@@ -6,8 +6,7 @@ import {prepareVisual,SourceLink} from './review'
 import {MemoryPicker} from './memory'
 import {ProjectRoles} from './custom-agents'
 import {nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
-const roleNames={lead:'主控',design:'策划',code:'程序',art:'美术',audio:'音效',test:'测试',review:'审查'}
-const roleKeys=Object.keys(roleNames)
+import {fixedTeamRoles} from '../plugins/unity-agent-studio/lib/role-id.mjs'
 export function RoleScope({value=[],change}){
   const ids=[...new Set([...Object.keys(React.useContext(ProjectRoles)),...value])]
   function toggle(key){
@@ -26,7 +25,7 @@ export function TaskSetup({prompt,data,role,planning,following,team,includeAudio
   const visualRole=role==='art'||role==='review'
   const paired=role==='art'&&!!value.visual&&!!value.independent
   const canPair=!data.path||['art','review'].every(k=>data.agents[k]?.access!=='isolated')
-  const members=(team?roleKeys.filter(k=>k!=='audio'||includeAudio):paired?['art','review']:[role]).filter(k=>data.agents[k]?.access!=='isolated')
+  const members=(team?fixedTeamRoles(includeAudio):paired?['art','review']:[role]).filter(k=>data.agents[k]?.access!=='isolated')
   const attached=!!data.path&&members.length>0
   useEffect(()=>{
     if(!attached)return
@@ -94,7 +93,7 @@ export function TaskSetup({prompt,data,role,planning,following,team,includeAudio
         <p>所选知识按角色范围分发，开发规范仍会带入。团队成员会共享阶段结论。</p>
         <label className="wf-tick"><input type="checkbox" disabled={!ids.length} checked={!!value.verifyEntries&&!!ids.length} onChange={e=>edit({verifyEntries:e.target.checked})}/>按知识条目逐条验收</label>
         <MemoryPicker {...{data,role,team,paired,prompt}} checked={value.useMemory??!!data.memorySettings?.recall} change={useMemory=>edit({useMemory})}/>
-        {!planning&&<><label className="wf-tick"><input type="checkbox" checked={!!value.learn} onChange={e=>edit({learn:e.target.checked})}/>允许 Agent 提出知识候选</label>
+        {!planning&&role!=='architect'&&<><label className="wf-tick"><input type="checkbox" checked={!!value.learn} onChange={e=>edit({learn:e.target.checked})}/>允许 Agent 提出知识候选</label>
         <small>候选留在本机，只有你审核批准后才会写入知识库。</small></>}
       </>:<p>独立目录不加载项目资料。</p>}
       {err&&<p role="alert" className="warning">{err}</p>}
@@ -104,7 +103,7 @@ export function TaskSetup({prompt,data,role,planning,following,team,includeAudio
         <button className="primary" disabled={invalid||reading||(attached&&!doc)||(paired&&!canPair)}
           onClick={()=>apply({lines:criteria.join('\n'),criteria,...(value.visual&&{visual:value.visual,independent:paired}),...(attached&&{
             contextToken:doc.token,contextRevision:doc.revision,useMemory:paired?false:value.useMemory,
-            knowledgeIds:following||value.knowledgeIds?ids:undefined,learn:!!value.learn,verifyEntries:!!ids.length&&!!value.verifyEntries
+            knowledgeIds:following||value.knowledgeIds?ids:undefined,learn:role!=='architect'&&!!value.learn,verifyEntries:!!ids.length&&!!value.verifyEntries
           })})}>应用本次设置</button></div>
     </div>
   </Sheet>

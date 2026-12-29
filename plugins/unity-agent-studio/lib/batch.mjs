@@ -1,10 +1,46 @@
-import {schedulingIssue} from './parallel.mjs'
+import {addTargets,schedulingIssue} from './parallel.mjs'
 import {nameOf} from './dispatch.mjs'
 
 const live=row=>row.status==='running'||row.status==='queued'
 const failed=row=>row.status==='failed'||row.status==='stopped'
 const reason=e=>String(e?.message||'任务执行失败').slice(0,800)
 export const batchCriteria=(rows,criteria)=>[...rows.map(r=>nameOf(r.role)+' Agent · '+r.criterion),...criteria]
+
+// Compare names only. Ignore traversal and match directory boundaries, not
+// filename prefixes. Unity assets and their .meta files share one owner.
+function targetKeys(paths,root){
+  const local=paths.filter(p=>typeof p==='string').map(p=>p.trim().replace(/^repo:/i,''))
+  return [...addTargets(new Map(),local,root).keys()].map(p=>p.replace(/\.meta$/,''))
+}
+
+// Match an explicit C# contract identifier or qualified member. Do not
+// infer shared contracts from prose, path fragments or parts of a symbol.
+function refersToContract(row,names){
+  const text=[row.task,row.criterion,row.feedback].filter(Boolean).join(' ')
+  for(const [symbol] of text.matchAll(/(?<![\w.\\/])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?![\w\\/])/g)){
+    if(!symbol.endsWith('.cs')&&(names.has(symbol)||names.has(symbol.split('.')[0])))return true
+  }
+  return false
+}
+
+function affectedRoles(root,source,affected){
+  const rows=root.dispatch.tasks
+  const roles=new Set([source.role])
+  const names=new Set(affected.map(value=>value.trim()))
+  const contracts=new Set([...names].filter(s=>/^[A-Z]\w*(?:[A-Z]\w*|(?:\.[A-Za-z_]\w*)+)$/.test(s)))
+  for(const row of rows){
+    if(names.has(row.role)||names.has(nameOf(row.role))||contracts.size&&refersToContract(row,contracts))roles.add(row.role)
+  }
+  const paths=targetKeys(affected,root.path)
+  for(const {role,path} of root.goal?.targets||[]){
+    const [key]=targetKeys([path],root.path)
+    if(key&&paths.some(p=>p===key||key.startsWith(p+'/')||p.startsWith(key+'/')))roles.add(role)
+  }
+  for(const role of roles){
+    for(const row of rows)if(row.dependsOn.includes(role))roles.add(row.role)
+  }
+  return roles
+}
 
 // The parent reserves the lead, not a worker slot. Other tasks can finish,
 // unlock dependencies or change the parallel policy while this batch waits.
@@ -13,6 +49,7 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
   const rows=root.dispatch.tasks
   const byRole=new Map(rows.map(row=>[row.role,row]))
   const workers=new Map(),jobs=new Set()
+  const reports=new Set()
   let changed=Promise.withResolvers()
   const wake=()=>changed.resolve()
   const ready=(role,writable=false,fullAccess=false)=>!schedulingIssue(
@@ -21,12 +58,44 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
   function update(){
     root.steps=rows.map(item=>({step:nameOf(item.role)+' · '+item.criterion,
       status:item.status==='running'?'inProgress':item.status==='done'?'completed':'pending'}))
-    root.steps.push({step:'主控汇总验收建议',status:'pending'})
+    root.steps.push({step:reports.size?'主控复评架构风险':'主控汇总验收建议',status:'pending'})
     save(root)
+  }
+  function pause(source,risk){
+    if(signal.aborted||reports.has(source.id))return
+    reports.add(source.id)
+    const {reason,evidence='',affected=[]}=risk
+    const report={...risk,role:source.role,taskId:source.id,reason,evidence,affected}
+    root.architectureRisk??=report
+    root.architectureRisks??=[]
+    root.architectureRisks.push(report)
+    const roles=affectedRoles(root,source,affected)
+    for(const row of rows){
+      if(!roles.has(row.role)||row.architecturePaused||(!live(row)&&row!==source))continue
+      row.architecturePaused=true
+      row.error='等待架构复评 · '+reason
+      if(row.status==='queued')finish(row,'stopped',row.error)
+      else if(row!==source)workers.get(row.id)?.abort()
+    }
+    log(root,nameOf(source.role)+' Agent · 等待架构复评 · '+reason)
+    update()
+    wake()
   }
   function finish(row,status,error){
     const child=children.get(row.role)
-    if(error&&live(child)){
+    if(child.architecture)row.architecture=child.architecture
+    if(child.architectureRisk)pause(row,child.architectureRisk)
+    if(row.role==='architect'&&child.status==='done'&&(child.architecture?.decision!=='pass'||child.blocked)){
+      child.blocked=row.blocked=true
+      pause(row,{reason:child.architecture?.reason||child.outcome||'架构评估缺少可实施结论',
+        evidence:(child.architecture?.markdown||child.result||'').slice(0,2000)})
+    }
+    if(row.architecturePaused){
+      child.architecturePaused=true
+      status='stopped'
+      error=row.error
+    }
+    if(error&&(live(child)||row.architecturePaused)){
       child.status=status
       child.error=error
       log(child,error)
@@ -71,6 +140,7 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
     if(redo)deliveries.push(redo.previous)
     const job=execute(child,control,redo?'交付清单中本角色的资料为上次版本，修改意见以本轮为准。':'',
       {...settings,mode:'worker',deliveries,history:redo?.history,
+      onArchitectureRisk:()=>{if(live(row)&&child.architectureRisk)pause(row,child.architectureRisk)},
       criteria:[...new Set([row.criterion,...(root.goal?.kind==='implementation'?root.goal.criteria:[])])],
       renderAudio:row.renderAudio,clipIndex:row.clipIndex,refineOnly:row.refineOnly})
       .then(()=>finish(row),error=>finish(row,control.signal.aborted?'stopped':'failed',reason(error)))
@@ -91,9 +161,15 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
         const parents=row.dependsOn.map(r=>byRole.get(r))
         for(const parent of parents){
           if(parent.status!=='done'||parent.blocked)continue
-          const gap=settings.prerequisite?.(children.get(parent.role))
-          if(gap)Object.assign(parent,{blocked:true,outcome:gap})
+          const previous=children.get(parent.role)
+          const gap=parent.role==='architect'&&previous.architecture?.decision!=='pass'
+            ?'缺少本次可用的架构方案':settings.prerequisite?.(previous)
+          if(gap){
+            Object.assign(parent,{blocked:true,outcome:gap})
+            if(parent.role==='architect')pause(parent,{reason:gap})
+          }
         }
+        if(row.architecturePaused)continue
         const missing=parents.find(r=>failed(r)||r.blocked)
         if(missing){
           finish(row,'stopped','前置任务未完成 · '+nameOf(missing.role)+' Agent'+(missing.outcome?' · '+missing.outcome:''))
@@ -105,10 +181,41 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
       if(rows.some(live))await changed.promise
     }
     signal.throwIfAborted()
-    while(!ready('lead')){
-      changed=Promise.withResolvers()
-      await changed.promise
+    if(reports.size){
+      // All live workers must release their slots before the host can re-plan.
+      await Promise.allSettled(jobs)
       signal.throwIfAborted()
+    }
+    const reassess=reports.size&&root.architectureRisks.some(r=>r.role!=='architect')&&settings.reevaluate
+    if(!reports.size||reassess){
+      while(!ready('lead')){
+        changed=Promise.withResolvers()
+        await changed.promise
+        signal.throwIfAborted()
+      }
+    }
+    if(reports.size){
+      // A blocked architect already explained what is missing. Only a new
+      // discovery from a worker needs another read-only lead turn.
+      if(reassess){
+        try{
+          root.steps.at(-1).status='inProgress'
+          log(root,'主控只读复评架构风险')
+          save(root)
+          await settings.reevaluate(signal)
+          signal.throwIfAborted()
+          root.steps.at(-1).status=root.architectureReview?.id?'completed':'pending'
+        }catch(error){
+          signal.throwIfAborted()
+          root.steps.at(-1).status='pending'
+          log(root,'主控复评未完成 · '+reason(error))
+        }
+      }
+      root.status=root.dispatch.phase='stopped'
+      root.error=(root.architectureReview?.id?'主控已复评，待审核恢复 · ':'等待架构复评 · ')+root.architectureRisk.reason
+      log(root,root.error)
+      save(root)
+      return 'architecturePaused'
     }
     validate('lead')
     root.dispatch.phase='summarizing'

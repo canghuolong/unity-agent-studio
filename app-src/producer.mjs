@@ -1,5 +1,7 @@
 import {gameWorkflows} from '../plugins/unity-agent-studio/lib/game-workflows.mjs'
 import {inferKind,knowledgeIntent} from '../plugins/unity-agent-studio/lib/goals.mjs'
+import {architectureImpact} from '../plugins/unity-agent-studio/lib/architecture-impact.mjs'
+import {withArchitect} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 import {specialties,matchSpecialties} from './specialties.mjs'
 import {tuningSpec} from './tuning.mjs'
 
@@ -74,6 +76,19 @@ function analyzeGoal(clauses){
 }
 const byId=id=>specialties.find(s=>s.id===id)
 
+// Preview the actual dependency graph without modifying the saved template or
+// granting access. Applying the template sends only its ID, revision and goal.
+export function previewWorkflow(workflow,prompt){
+  const architecture=architectureImpact({prompt})
+  const {tasks}=workflow
+  if(architecture.level!=='required'&&architecture.level!=='review')return {tasks}
+  try{
+    return {tasks:withArchitect(tasks,architecture.reason),architecture}
+  }catch(e){
+    return {tasks,architecture,warning:e.message}
+  }
+}
+
 export function recommend({goal='',mode='auto',scene,specialty,tuning},attached){
   const text=goal.trim()
   const card=scene==='tuning'?tuningSpec(tuning):null
@@ -96,33 +111,41 @@ export function recommend({goal='',mode='auto',scene,specialty,tuning},attached)
   const auto=endToEnd?'full':combined||joint?'standard':
     adjustment||focused||soundOnly||match?.id==='tuning'?'quick':
     example?'standard':direction&&!/系统|整套/.test(intent)?'quick':'standard'
-  const active=mode==='auto'?auto:mode
   // Classify the user's request before appending any planning or role advice.
   const kind=inferKind(request)
+  const impact=architectureImpact({prompt:request})
+  const architecture=['review','required'].includes(impact.level)?impact:null
+  const reuse=kind==='implementation'&&impact.level==='local'&&!match&&!joint&&
+    !excludesRole('code',negative.join('，'))&&/(?:沿用|复用|使用已有|接入现有).{0,30}(?:接口|框架|模块|服务|API)/i.test(intent)
+  const selectedMode=mode==='auto'?(reuse&&!endToEnd?'quick':auto):mode
+  const active=architecture&&selectedMode==='quick'?'full':selectedMode
   const knowledge=knowledgeIntent(request)
   const knowledgeBrief='通过工作台提交知识候选，列明主题、依据和来源。'+
     (knowledge==='candidate'?'本次只交付候选。':'用户审核后入库，按实际交付核对条目。')
   const knowledgeCriteria=knowledge&&['知识候选已查重，正文、依据及来源可核对。',
     knowledge==='candidate'?'逐条列明已提交的候选和未覆盖的主题。':'逐条读回已批准的知识并核对 ID 和引用，原有条目保持不变。']
-  const base={active,scene:match,matches,error,original:request,kind}
+  const base={active,scene:match,matches,error,original:request,kind,architecture}
   if(active==='quick'){
-    const specific=soundOnly?matchSpecialties(intent,'audio')[0]:numeric?byId('gameplay'):direction
+    const specific=soundOnly?matchSpecialties(intent,'audio')[0]:numeric||reuse?byId('gameplay'):direction
     const person=byId(specialty)||byId(selected?.direction)||specific||byId(match?.direction)||byId('technical')
     const brief=knowledge?'盘点项目文档，标明重复、冲突和缺失主题。':card?'先定位实际读取位置，给出单项改动与回退步骤。':person.brief
     const prompt=[request,'本次专业方向 · '+person.name,brief,
       knowledge?knowledgeBrief:kind==='implementation'?'在批准范围内实际修改项目，逐项报告变更和必测结果。':'仅处理本次目标，列出验证依据和未实测项。'].join('\n')
     return {...base,route:person.role,person,brief,prompt,calls:1,criteria:knowledgeCriteria||card?.criteria||person.criteria,
       reason:specialty?'按指定方向处理，保留当前角色配置。':card||numeric?'单项调参，先核对目标值和回退方法。':
+        reuse?'沿用已有接口，程序可直接核对调用方式并实施。':
         match||direction?'由「'+person.name+'」处理本次需求，核对交付和验证依据。':'没有明确匹配，建议先核对技术约束，也可指定其他方向。'}
   }
   const fits=request.length<=300&&!/[\x00-\x1f\x7f\u2028\u2029]/.test(request)
   const conflict=example?.tasks.some(t=>excludesRole(t.role,negative.join('，')))
   if(!knowledge&&active==='standard'&&example&&attached&&fits&&!conflict){
-    return {...base,route:'workflow',workflow:example,prompt:request,calls:example.tasks.length+1,
+    const {tasks,warning}=previewWorkflow(example,request)
+    if(!warning)return {...base,route:'workflow',workflow:{...example,tasks},prompt:request,calls:tasks.length+1,
       reason:'匹配「'+example.name+'」模板，直接生成可编辑的待审核清单。'}
   }
   const full=active==='full'
-  const reason=full?'由主控按目标拆解，覆盖交付、整合和验证。':
+  const reason=architecture?'由主控先核对架构影响，审核分工后再派发。':
+    full?'由主控按目标拆解，覆盖交付、整合和验证。':
     combined?'涉及「'+matches.map(s=>s.label).join('」「')+'」，建议主控拆解。也可以手动指定一个场景。':
     conflict?'模板包含你已排除的工作，建议由主控按本次范围拆解。':
     !example?'未匹配固定流程，由主控按需选择成员。':

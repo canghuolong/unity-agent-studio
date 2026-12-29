@@ -25,13 +25,17 @@ export function noteConcurrent(a,b){
 export function preflightGoal(path,goal,rows){
   if(goal.kind!=='implementation')return
   if(!path)throw Error('实际实施需要连接目标项目，请先选择 Unity 项目')
+  const reviewed=new Map()
   for(const row of rows){
-    if(row.access!=='write'||row.action==='keep')continue
+    const gated=row.dependsOn?.includes('architect')&&goal.targets.some(t=>t.role===row.role&&t.action!=='preserve')
+    if(row.action==='keep'||row.access!=='write'&&!(gated&&row.access==='full'))continue
     // A directory can have a .cs suffix. Validate the actual filesystem
     // before consuming a plan and repeat the scan when its slot opens.
-    const check=baseline({path,role:row.role,goal,writable:true})
+    const check=baseline({path,role:row.role,goal,writable:true,fullAccess:row.access==='full'})
     if(check.insufficient)throw Error(nameOf(row.role)+' Agent · '+check.gaps.join('，')+'，请核对文件范围和权限')
+    if(gated)reviewed.set(row.role,check.fingerprint)
   }
+  return reviewed
 }
 const reasons=(r)=>r.insufficient?'证据不足':r.unnecessary?'无需改动，待核实':
   !r.changes.length?'未实施 · 目标文件变更 0 个':r.gaps.length?'部分变更 · 目标文件变更 '+r.changes.length+' 个':'已变更 · 待验证'

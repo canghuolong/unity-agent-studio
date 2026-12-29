@@ -3,9 +3,10 @@ import {ArrowRight,Check,GitFork,Library,RefreshCw,Save,Trash2} from 'lucide-rea
 import {dependencyLevels,nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 import {gameWorkflows} from '../plugins/unity-agent-studio/lib/game-workflows.mjs'
 import {rpc} from './bridge'
+import {previewWorkflow} from './producer.mjs'
 
 const states={queued:'排队中',running:'执行中',done:'已交付',failed:'失败',stopped:'已停止',
-  pass:'建议通过',fail:'需修改',insufficient:'证据不足',waiting:'等你回复',keep:'沿用交付'}
+  pass:'建议通过',fail:'需修改',insufficient:'证据不足',waiting:'等你回复',keep:'沿用交付',paused:'因架构风险暂停'}
 const target='{{目标}}'
 const width=158,height=66,gap=54,pitch=78
 function route(a,b){
@@ -40,7 +41,7 @@ export function DependencyGraph({rows,Icon,go,all=[],select,tools}){
             stroke={focus===a.r.role||focus===b.r.role?'var(--purple)':'var(--icon)'} markerEnd={'url(#'+marker+')'}/>)}
         </svg>
         {nodes.map(({x,y,r})=>{
-          const state=all.find(t=>t.id===r.id)?.awaitingReply?'waiting':r.action==='keep'?'keep':r.decision||r.status
+          const state=r.architecturePaused?'paused':all.find(t=>t.id===r.id)?.awaitingReply?'waiting':r.action==='keep'?'keep':r.decision||r.status
           const name=nameOf(r.role),deps=r.dependsOn.map(nameOf).join('、')
           const status=states[state]||(deps?(deps.length>5?'等待 '+r.dependsOn.length+' 项':'等待 '+deps):'可独立执行')
           const active=!!(go&&r.id||select)
@@ -97,6 +98,7 @@ export function Workflows({data,Icon,go,openProject,initial}){
   const [error,fail]=useState(''),[busy,lock]=useState(false),[confirm,remove]=useState(false)
   const items=list?[...list.items,...list.examples]:[]
   const current=selected?items.find(item=>item.id===selected):items[0]
+  const preview=current&&previewWorkflow(current,prompt.trim())
   const missing=current?.tasks.filter(t=>!data.agents[t.role])||[]
   function select(id){choose(id);remove(false);fail('')}
   async function refresh(){
@@ -137,14 +139,19 @@ export function Workflows({data,Icon,go,openProject,initial}){
           <div className="wg-line"><h2>{current.name}</h2>
             {list.items.includes(current)&&(confirm?<><button className="link" onClick={()=>remove(false)}>取消</button>
               <button className="stop" disabled={busy} onClick={()=>run(true)}>确认删除</button></>:<button className="link wg-save" onClick={()=>remove(true)}><Trash2/>删除模板</button>)}</div>
-          <DependencyGraph rows={current.tasks} Icon={Icon}/>
+          <DependencyGraph rows={preview.tasks} Icon={Icon}/>
           <div className="wg-form">
             <label>本次目标<input placeholder="例如 制作冰蓝色水晶拾取反馈" value={prompt} maxLength={300} onChange={e=>edit(e.target.value)}/></label>
+            {preview.architecture&&<div className="dp-info" role="status">{preview.architecture.reason}。
+              {preview.warning?<span className="warning">{preview.warning}，请在清单中调整。</span>:
+                <>{preview.architecture.level==='required'?'先由架构师评估。':'审核清单时请核对并补齐架构依赖。'}
+                  含架构评估和主控汇总预计调用 Codex {preview.tasks.length+1} 次。</>}
+            </div>}
             {missing.length>0&&<p className="warning">请先恢复已归档角色 · {missing.map(r=>nameOf(r.role)).join('、')}</p>}
             <div className="wg-line"><small>生成清单不调用模型，默认只读或独立目录。</small>
               <button className="primary" disabled={busy||!!missing.length||!prompt.trim()} onClick={()=>run()}>生成待审核清单<ArrowRight/></button></div>
           </div>
-          <ol>{current.tasks.map(r=><li key={r.role}><strong>{nameOf(r.role)}</strong> · {r.task.replaceAll(target,()=>prompt.trim()||target)}
+          <ol>{preview.tasks.map(r=><li key={r.role}><strong>{nameOf(r.role)}</strong> · {r.task.replaceAll(target,()=>prompt.trim()||target)}
             <small>验收 · {r.criterion.replaceAll(target,()=>prompt.trim()||target)}</small></li>)}</ol>
         </section>}
       </div>}

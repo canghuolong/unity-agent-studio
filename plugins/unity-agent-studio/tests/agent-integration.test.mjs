@@ -90,10 +90,10 @@ function fixture(t) {
   }
 }
 
-test('all seven roles persist independently across project changes and studio restarts', async t => {
+test('all eight roles persist independently across project changes and studio restarts', async t => {
   const s = fixture(t)
   const first = await s.send('agents')
-  const ids = ['lead', 'design', 'code', 'art', 'audio', 'test', 'review']
+  const ids = ['lead', 'design', 'architect', 'code', 'art', 'audio', 'test', 'review']
   assert.deepEqual(Object.keys(first.profiles).sort(), [...ids].sort())
   assert.deepEqual(first.profiles, first.defaults)
   const expected = {}
@@ -285,6 +285,18 @@ test('refresh revokes missing models, efforts, skills and MCP without creating p
   s.env.catalog = installed
   await s.send('agents', { refresh: true })
   assert.equal((await s.done(await s.start('review'))).status, 'done')
+})
+
+test('a fixed team skips unavailable architect skills and models', async t => {
+  const s = fixture(t)
+  await s.save('architect', custom())
+  s.env.catalog.models = []
+  await s.send('agents', { refresh: true })
+  await assert.rejects(s.start('architect', { prompt: '分析公共接口' }), /模型/)
+  const team = await s.done(await s.start('lead', { team: true }))
+  assert.equal(team.status, 'done')
+  assert.equal(s.env.calls.length, 7)
+  assert.ok(s.env.calls.every(call => !call.writable && !call.fullAccess))
 })
 
 test('a failed catalog refresh does not silently reuse the last granted tools', async t => {

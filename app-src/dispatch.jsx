@@ -1,6 +1,8 @@
 import React,{useState as use} from 'react'
 import {ArrowUpRight,Check,GitFork,Plus,RefreshCw,Save,Send,TriangleAlert,X} from 'lucide-react'
-import {accessChoices,checkedTasks,nameOf,workerIds} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {accessChoices,architectureDependenciesIssue,canAddWorker,checkedTasks,nameOf,withArchitect,workerIds} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {architectureImpact} from '../plugins/unity-agent-studio/lib/architecture-impact.mjs'
+import {shouldRequireArchitect} from '../plugins/unity-agent-studio/lib/architecture.mjs'
 import {assignment,draftGoal,outputFor,suggestOutputs,validateOriginal} from '../plugins/unity-agent-studio/lib/goals.mjs'
 import {GoalFields,GoalSummary,GoalType,cleanGoal,goalIssue,kindLabels} from './goal'
 import {promptTargets,taskLimit} from '../plugins/unity-agent-studio/lib/parallel.mjs'
@@ -12,6 +14,7 @@ import {ParallelBar} from './parallel'
 const accessNames={full:'完全权限',write:'项目写入',read:'只读项目',isolated:'独立目录'}
 const statusNames={running:'执行中',queued:'排队中',done:'已交付',failed:'执行失败',stopped:'已停止'}
 const decisions={pass:'建议通过',fail:'需修改',insufficient:'证据不足'}
+const assessment={pass:'可实施',blocked:'有阻塞',insufficient:'依据不足'}
 const accessLabel=(v,path)=>v==='read'&&!path?'独立目录':accessNames[v]
 function overlap(rows,data){
   if(!data.parallelFullAccess)return ''
@@ -50,8 +53,8 @@ function Assignment({row,others,agents,project,path,patch,remove,Icon,output}){
     <div className="dp-row">
       <Icon role={role} size={16}/><strong>{name} Agent</strong>
       <small>{profile.model||'默认模型'} · 配置 v{profile.revision}</small>
-      <GoalType label={name+'职责'} value={row.kind} change={kind=>patch({kind})}/>
-      <select className="wf-select" aria-label={name+'本次权限'} value={access} disabled={!!output} onChange={e=>patch({access:e.target.value})}>
+      <GoalType label={name+'职责'} value={row.kind} disabled={role==='architect'} change={kind=>patch({kind})}/>
+      <select className="wf-select" aria-label={name+'本次权限'} value={access} disabled={!!output||role==='architect'} onChange={e=>patch({access:e.target.value})}>
         {!choices.includes(access)&&<option disabled value={access}>请重选权限</option>}
         {choices.map(item=><option key={item} value={item} disabled={item==='write'&&(!project?.git?.writable||!project?.forceText)}>{accessLabel(item,path)}</option>)}
       </select>
@@ -95,7 +98,7 @@ export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
     edit({version:dispatch.version,rows:updated,goal,checked:current})
     mark(false);fail('')
   }
-  const missing=workerIds(agents).filter(role=>!rows.some(r=>r.role===role))
+  const missing=workerIds(agents).filter(role=>canAddWorker(rows,role))
   const stale=draft&&draft.version!==dispatch.version
   const conflict=overlap(rows,data)
   const full=rows.some(r=>r.access==='full')
@@ -112,9 +115,21 @@ export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
     })
     edit({version:draft?.version??dispatch.version,rows:matched,goal:updated,checked})
   }
+  const impact=architectureImpact({prompt:task.prompt,goal:reviewed,rows})
+  const needsDesign=shouldRequireArchitect(task,reviewed,rows)||
+    reviewed.kind==='implementation'&&rows.some(r=>r.role==='code')&&
+    (task.architectureImpact?.level==='required'||impact.level==='required'||dispatch.workflow&&impact.level==='review')
+  const designIssue=needsDesign?architectureDependenciesIssue(rows,reviewed):''
+  const reason=impact.level==='required'||impact.level==='review'?impact.reason:task.architectureImpact?.reason
+  function repairDependencies(){
+    try{
+      const updated=withArchitect(rows,reason,reviewed)
+      change(updated.map(row=>row.role==='architect'?assignment(row,checked.agents,reviewed):row))
+    }catch(e){fail(e.message)}
+  }
   let problem=''
   try{checkedTasks(rows,agents);validateOriginal(reviewed,dispatch.required)}catch(e){problem=e.message}
-  const blocked=outdated?'':problem||goalIssue(reviewed,rows)||(!path&&goal.outputs?.length?'知识交付需要连接项目。':'')||data.issue||(!data.codex.available?'Codex 暂不可用':'')||
+  const blocked=outdated?'':problem||designIssue||goalIssue(reviewed,rows)||(!path&&goal.outputs?.length?'知识交付需要连接项目。':'')||data.issue||(!data.codex.available?'Codex 暂不可用':'')||
     (writing&&(!project?.git.writable||!project.forceText)?'普通写入不可用，请选择只读或检查分支、工作区和 Force Text。':'')||
     (leadBusy?'主控忙，请等当前主控任务结束后派发。':'')
   async function action(name){
@@ -137,6 +152,11 @@ export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
       {task.prompt!==goal.original&&<p>本轮补充 · {task.prompt}</p>}
       <p>{dispatch.summary}</p>
       {dispatch.notice&&<p className="warning">{dispatch.notice}</p>}
+      {needsDesign&&<div className="dp-architecture" role="status">
+        <strong>先由架构师评估</strong>
+        <span>{reason||'这次实施需要核对架构方案'}。通过后，程序将在批准范围内继续。</span>
+        {designIssue&&<button className="outline" disabled={!!working||!!stale||outdated} onClick={repairDependencies}>补齐架构依赖</button>}
+      </div>}
       {!editing&&<GoalSummary goal={reviewed}/>}
       <ParallelBar data={data} {...parallel} live sending={!!working}/>
       <small>最多 {taskLimit} 个角色并行。普通写入独占工作区。{!data.parallelFullAccess&&'完全权限任务将依次执行。'}</small>
@@ -155,7 +175,7 @@ export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
       {rows.map(row=><Assignment key={row.role} {...{row,agents,project,path,Icon}} output={outputFor(goal,row.role)} others={rows.filter(r=>r!==row)}
         patch={fields=>change(rows.map(r=>r===row?{...r,...fields}:r))}
         remove={()=>change(rows.filter(r=>r!==row).map(r=>({...r,dependsOn:r.dependsOn.filter(k=>k!==row.role)})))}/>)}
-      {!!missing.length&&rows.length<6&&<div className="dp-add"><small>添加角色</small>{missing.map(role=>
+      {!!missing.length&&<div className="dp-add"><small>添加角色</small>{missing.map(role=>
         <button className="option" key={role} aria-label={'添加'+nameOf(role)} onClick={()=>change([...rows,assignment({role},agents,goal,!!dispatch.workflow)])}><Plus/>{nameOf(role)}</button>)}</div>}
     </fieldset>
     </>}
@@ -271,7 +291,9 @@ export function DispatchProgress({task,all,go,Icon,data,Sheet}){
   const [recheck,open]=use(false)
   const {phase,tasks,approvedAt}=task.dispatch
   if(!approvedAt)return <p>{phase==='planning'?'正在只读拆解，审核后才会派发。':'清单尚未派发。'}</p>
-  const done=tasks.filter(r=>r.status==='done').length
+  const done=tasks.filter(r=>r.status==='done'&&!r.architecturePaused).length
+  const risk=task.architectureRisk,review=task.architectureReview
+  const paused=tasks.filter(row=>row.architecturePaused).map(row=>nameOf(row.role))
   return <div className="dp-progress">
     <div className="dp-row">
       <h3>{phase==='complete'?(task.outcome?'运行结束时的主控建议':'主控验收建议'):phase==='summarizing'?'主控正在汇总':'派发进度'}</h3>
@@ -281,6 +303,18 @@ export function DispatchProgress({task,all,go,Icon,data,Sheet}){
     {task.dispatch.recheckOf&&<div className="dp-row"><small>本次仅重新汇总，成员未重新执行。</small>
       <button className="link" onClick={()=>go('lead',task.dispatch.recheckOf)}>查看原汇总<ArrowUpRight/></button></div>}
     {recheck&&<Recheck {...{task,data,Sheet,go}} close={()=>open(false)}/>}
+    {risk?<div className="dp-architecture" role="status">
+      {(task.architectureRisks||[risk]).map(item=><React.Fragment key={item.taskId||item.role}>
+        <strong>{nameOf(item.role)}上报架构风险</strong>
+        <span>{item.reason}</span>
+        {item.evidence&&<span>依据 · {item.evidence}</span>}
+        {!!item.affected?.length&&<span>影响范围 · {item.affected.map(value=>nameOf(value)||value).join('、')}</span>}
+      </React.Fragment>)}
+      {!!paused.length&&<span>暂停任务 · {paused.join('、')}</span>}
+      {review?.summary&&<span>主控复评 · {review.summary}</span>}
+      {review?.id&&<button className="link" onClick={()=>go('lead',review.id)}>查看主控复评<ArrowUpRight/></button>}
+    </div>:task.architectureImpact?.reason&&tasks.some(row=>row.role==='architect')&&
+      <div className="dp-info">架构评估 · {task.architectureImpact.reason}</div>}
     <DependencyGraph rows={tasks} Icon={Icon} go={go} all={all} tools={data&&<SaveWorkflow task={task} rows={tasks} Sheet={Sheet}/>}/>
     <DeliveryManifest task={task}/>
     {task.dispatch.conclusion&&<div className="dp-summary">
@@ -293,10 +327,13 @@ export function DispatchProgress({task,all,go,Icon,data,Sheet}){
         <div className="dp-row">
           <Icon role={row.role} size={16}/><strong>{name} Agent</strong>
           <small>{accessLabel(row.executedAccess||row.access,task.path)}</small>
-          <span className={'dp-state '+(row.decision||row.status)}>{brief?.awaitingReply?'等待回复':decisions[row.decision]||statusNames[row.status]}</span>
+          <span className={'dp-state '+(row.architecturePaused?'paused':row.decision||row.status)}>{row.architecturePaused?'因架构风险暂停':brief?.awaitingReply?'等待回复':decisions[row.decision]||statusNames[row.status]}</span>
           <button className="link" aria-label={'查看'+name+'任务'} onClick={()=>go(row.role,row.id)}>查看任务<ArrowUpRight/></button>
         </div>
         <p>{row.task}</p>
+        {row.architecture&&<div className={row.architecture.decision==='pass'?'dp-ok':'warning'}>
+          架构结论 · {assessment[row.architecture.decision]||'依据不足'}　{row.architecture.reason}
+        </div>}
         {brief?.outcome&&<div className="dp-info">当前结论 · {brief.outcome}</div>}
         <small>验收 · {row.criterion}{row.dependsOn.length?'　等待 '+row.dependsOn.map(nameOf).join('、'):''}</small>
         {(brief?.hasConflicts||row.conflicts?.length>0)&&<div className="am-risk">文件冲突提醒 · {row.conflicts?.[0]?.path||'请查看成员工作记录'}</div>}

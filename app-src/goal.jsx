@@ -8,8 +8,8 @@ export const actionLabels={add:'新增',modify:'修改',delete:'删除',preserve
 export const modeLabels={editmode:'EditMode',playmode:'PlayMode'}
 const outputLabels={knowledge:'项目知识库入库',candidate:'提交知识候选'}
 const choices=labels=>Object.entries(labels).map(([key,text])=><option key={key} value={key}>{text}</option>)
-export function GoalType({label,value,change}){
-  return <select className="wf-select" aria-label={label} value={value} onChange={e=>change(e.target.value)}>{choices(kindLabels)}</select>
+export function GoalType({label,value,change,disabled=false}){
+  return <select className="wf-select" aria-label={label} value={value} disabled={disabled} onChange={e=>change(e.target.value)}>{choices(kindLabels)}</select>
 }
 
 // Keep incomplete rows and line breaks while editing. Only normalize the
@@ -42,7 +42,8 @@ export function GoalSummary({goal}){
   </div>
 }
 
-export function GoalFields({goal,change,roles,locked=[],planning=false}){
+export function GoalFields({goal,change,roles:members,locked=[],planning=false,reportOnly=false}){
+  const roles=members.filter(role=>role!=='architect')
   const {kind,targets,tests,outputs=[]}=goal
   const patch=fields=>change({...goal,...fields})
   const edit=(key,index,fields)=>patch({[key]:goal[key].map((row,i)=>i===index?{...row,...fields}:row)})
@@ -56,8 +57,8 @@ export function GoalFields({goal,change,roles,locked=[],planning=false}){
   }
   const criteria=goal.criteria.slice(locked.length)
   return <div className="dp-goal">
-    <div className="dp-row"><strong>交付类型</strong><GoalType label="交付类型" value={kind} change={kind=>patch({kind})}/></div>
-    <small>{development
+    <div className="dp-row"><strong>交付类型</strong><GoalType label="交付类型" value={kind} disabled={reportOnly} change={kind=>patch({kind})}/></div>
+    <small>{reportOnly?'架构师只读分析并交付设计方案。需要修改项目时，请交给主控拆解。':development
       ?planning?'主控只读拆解，派发前可以补充目标和验收要求。':'按交付内容指定文件或非文件目标。知识交付使用只读项目权限，文件变更另需写入权限和 Unity 必测项。'
       :'按交付内容核对报告或验证结果，无法据此证明已修改项目。'}</small>
     {locked.map(c=><small key={c}>原验收条件 · {c}</small>)}
@@ -137,7 +138,7 @@ export function GoalSetup({Sheet,initial,roles,planning,continuing,close,apply})
         <textarea rows={2} value={goal.criteria.slice(locked.length).join('\n')} placeholder="每行一条可核对的结果"
           onChange={e=>change({...goal,criteria:[...locked,...e.target.value.split('\n')]})}/>
       </label>
-    </div>:<GoalFields {...{goal,change,roles,planning}}/>}
+    </div>:<GoalFields {...{goal,change,roles,planning}} reportOnly={!planning&&roles.length===1&&roles[0]==='architect'}/>}
     <div className="right"><button onClick={close}>取消</button>
       <button className="primary" onClick={()=>apply(cleanGoal(goal))}>应用交付要求</button></div>
   </Sheet>

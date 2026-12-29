@@ -8,14 +8,15 @@ import {Star,LibraryBig} from 'lucide-react'
 import {rpc,version} from './bridge'
 import {ReviewPanel,verdictNames,OutcomeLine,FileChanges} from './review'
 import {GoalSetup,GoalSummary,goalIssue,kindLabels} from './goal'
-import {explicitReadOnly,inferKind,knowledgeIntent,outputFor} from '../plugins/unity-agent-studio/lib/goals.mjs'
+import {checkTargetPath,draftGoal,explicitReadOnly,inferKind,knowledgeIntent,outputFor} from '../plugins/unity-agent-studio/lib/goals.mjs'
+import {architectureImpact} from '../plugins/unity-agent-studio/lib/architecture-impact.mjs'
 import {Editions} from './rework'
 import {TaskSetup,InboxPage,Propose} from './workflow'
 import {AudioLines} from 'lucide-react'
 import {SoundLab,AudioResults} from './sound'
 import {Knowledge} from './knowledge'
 import {Projects,Records,shortName} from './projects'
-import {Settings2,Layers} from 'lucide-react'
+import {Settings2,Layers,Workflow} from 'lucide-react'
 import {Agents,accessNames} from './agents'
 import {speedLabel} from '../plugins/unity-agent-studio/lib/speeds.mjs'
 import {ParallelBar,FileWarnings} from './parallel'
@@ -27,6 +28,7 @@ import {ProjectRoles,catalogFor} from './custom-agents'
 const builtin={
   lead:['主控',BrainCircuit,'拆解需求，调度团队，整合交付','#7255d9','拆解角色技能系统的开发任务，列出依赖和验收标准。'],
   design:['策划',Gamepad2,'玩法设计、数值与规则','#d48628','设计一个能在战斗中打断的蓄力技能，列出数值和边界条件。'],
+  architect:['架构师',Workflow,'只读评估模块边界、公共接口与数据兼容性','#6756b7','分析背包与仓库共用物品数据的方案，说明写入职责、接口变化和旧存档迁移风险。'],
   code:['程序',CodeXml,'C# 架构与功能实现','#386fdb','设计一套角色技能系统，支持主动技能、被动技能和冷却管理。'],
   art:['美术',Palette,'视觉规范与资源规划','#d35888','整理技能图标的视觉规范和 Unity 导入设置。'],
   audio:['音效',AudioLines,'音效设计、合成、试听与导出','#168d97','制作一组清脆、轻巧的拾取音效，给出两个 WAV 变体。'],
@@ -40,16 +42,25 @@ const tabs=['工作记录','文件变更','执行结果']
 const busy=t=>t&&['running','queued'].includes(t.status)
 const time=(ts,date=false)=>new Date(ts).toLocaleString('zh-CN',{month:date?'2-digit':undefined,day:date?'2-digit':undefined,hour:'2-digit',minute:'2-digit',second:date?undefined:'2-digit',hour12:false})
 const cls=(...v)=>v.filter(Boolean).join(' ')
+// A read-only plan may fill in missing targets and tests. Validate supplied
+// inputs here, then run the complete implementation checks at approval.
+function planIssue(goal){
+ try{
+  draftGoal({prompt:goal.original,goal})
+  for(const target of goal.targets)if(target.path)checkTargetPath(target.path,target.action==='preserve')
+  return ''
+ }catch(e){return e.message}
+}
 function Icon({role,size=20}){const roles=React.useContext(ProjectRoles),I=(roles[role]||builtin.review)[1];return <span className="avatar" style={{'--accent':(roles[role]||builtin.review)[3]}}><I size={size}/></span>}
 function Status({value='idle',dot=false}){return <span className={cls('status',value,dot&&'dot')} title={labels[value]}><i/>{!dot&&labels[value]}</span>}
 function Logo(){return <svg viewBox="0 0 48 48" width="34" height="34"><rect width="48" height="48" rx="13" fill="#6854d8"/><g fill="white"><path d="m24 6 16 9-6 3.5-10-5.7-10 5.7L8 15z"/><path d="m8 19 6 3.5v7l7 4V41L8 33.5zM40 19l-6 3.5v7l-7 4V41l13-7.5z"/><path d="m24 18 6 3.5V28l-6 3.5-6-3.5v-6.5z"/></g></svg>}
 function Sample(){
- const tasks=builtinIds.map((role,i)=>({id:role,role,status:['running','done','running','done','done','queued','idle'][i],created:Date.now()-480000,
-  prompt:['统筹角色技能系统开发','角色技能数值与释放规则','实现角色技能系统','技能图标与状态规范','制作技能提示音','技能冷却边界测试','技能系统代码审查'][i],
+ const tasks=[{id:'code',role:'code',status:'running',created:Date.now()-480000,
+  prompt:'实现角色技能系统',
   steps:['分析现有架构','设计技能接口','编写技能逻辑','编写单元测试'].map((step,n)=>({step,status:n<2?'completed':n===2?'inProgress':'pending'})),
   logs:['已读取角色控制器与战斗模块','已设计主动、被动技能的通用接口','正在实现技能冷却与释放条件检查'].map((text,n)=>({at:Date.now()-(6-2*n)*60000,text})),
   diff:'diff --git a/Assets/Scripts/Skills/ISkill.cs b/Assets/Scripts/Skills/ISkill.cs\n+public interface ISkill\n+{\n+    bool CanCast { get; }\n+    void Cast();\n+}',
-  result:''})).filter(t=>t.role==='code')
+  result:''}]
  return {tasks,path:'',project:{name:'Arcadia · 示例'},codex:{available:true},unity:{online:false}}
 }
 const sample=Sample()
@@ -91,6 +102,16 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,la
  {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''}
  {t.profile.serviceTier!==undefined&&' · 速度 '+speedLabel(t.profile.serviceTier,t.profile)} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
  <OutcomeLine task={t}/>
+ {!t.dispatch&&t.architectureRisk&&<div className="notice warning am-architecture" role="status">
+   <strong>检测到架构风险，相关实施已暂停</strong>
+   <div>{t.architectureRisk.reason}</div>
+   {t.architectureReview?.summary&&<div>主控复评 · {t.architectureReview.summary}</div>}
+   {t.architectureReview?.id&&<button className="link" onClick={()=>go('lead',t.architectureReview.id)}>查看主控复评<ArrowUpRight/></button>}
+ </div>}
+ {t.architecture?.reason&&t.architecture.decision!=='pass'&&<div className="notice warning am-architecture" role="status">
+   <strong>{t.architecture.decision==='blocked'?'架构方案有阻塞':'架构评估依据不足'}</strong>
+   <div>{t.architecture.reason}</div>
+ </div>}
  {t.correctionSource&&!sim&&<button className="link" onClick={()=>go('lead',t.correctionSource.id,false,'tab3')}>
    查看原版纠错记录<ArrowUpRight/></button>}
  <MemoryTrace task={t} go={go}/>
@@ -428,8 +449,8 @@ function App(){
   wait(true);fail('');show('')
   try{
    const {criteria,verifyEntries,knowledgeIds,learn,visual,independent}=runOptions
-   const r=await rpc('start',{path:data.path,continueFrom:followId||undefined,goal,criteria:goal?.criteria??criteria,verifyEntries,knowledgeIds,useMemory:runOptions.useMemory??!!data.memorySettings?.recall,plan:planning,learn:!planning&&learn,visual:visual?.base64,independent,confirmImage:!!visual&&confirmed,includeAudio:team&&includeAudio,renderAudio:makeSound,contextRevision:runOptions.contextRevision??data.context?.revision,contextToken:runOptions.contextToken??data.context?.token,role,prompt:draft,team,writable:write,fullAccess,revisions:data.agents?Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision])):undefined,branch:write?data.project?.git?.branch:undefined})
-   epoch.current++;text('');setOptions({});setSound(undefined);keepReadOnly(false);go(role,r.id)
+   const r=await rpc('start',{path:data.path,continueFrom:followId||undefined,retryFrom:runOptions.retryFrom,goal,criteria:goal?.criteria??criteria,verifyEntries,knowledgeIds,useMemory:runOptions.useMemory??!!data.memorySettings?.recall,plan:planning,learn:!planning&&!routeToLead&&learn,visual:visual?.base64,independent,confirmImage:!!visual&&confirmed,includeAudio:team&&includeAudio,renderAudio:makeSound,contextRevision:runOptions.contextRevision??data.context?.revision,contextToken:runOptions.contextToken??data.context?.token,role,prompt:draft,team,writable:write,fullAccess,revisions:data.agents?Object.fromEntries(Object.entries(data.agents).map(([k,v])=>[k,v.revision])):undefined,branch:write?data.project?.git?.branch:undefined})
+   epoch.current++;text('');setOptions({});setSound(undefined);keepReadOnly(false);go(r.architectureRouted?'lead':role,r.id)
   }catch(e){fail(e.message)}finally{wait(false)}
  }
  async function stop(){
@@ -441,23 +462,32 @@ function App(){
  const project=data.project,settings=data.agents?.[role],eligible=settings?.access==='write'
  const knowledgeIssue=data.context?.error||data.context?.issues?.[0]
  const single=!demo&&!team&&!planning&&!runOptions.visual
- const requested=runOptions.goal?.kind||inferKind(draft)
+ const inferred=inferKind(draft)
+ const requested=runOptions.goal?.kind||inferred
+ const architectImplementation=role==='architect'&&(inferred==='implementation'||requested==='implementation')
  const priorGoal=followId&&!detail.dispatched&&(detail.goal?.kind==='implementation'?detail.goal:detail.resumeGoal)
  const knowledgeTask=single&&(knowledgeIntent(draft)||outputFor(runOptions.goal,role)||
    requested==='implementation'&&outputFor(priorGoal,role))
  const configuredFull=single&&!knowledgeTask&&settings?.access==='full'
  const advisory=explicitReadOnly(draft)||requested==='verification'||runOptions.goal?.kind==='report'
- const fullAccess=configuredFull&&(grant===null?(!restricted[inputKey]&&!advisory&&(!followId||!!detail.fullAccess)):grant)
- const write=fullAccess||(single&&!knowledgeTask&&eligible&&grant===true)
- const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
- const continuing=priorGoal&&!explicitReadOnly(draft)&&(write||planning||requested==='implementation')?priorGoal:null
+ const requestedFull=configuredFull&&(grant===null?(!restricted[inputKey]&&!advisory&&(!followId||!!detail.fullAccess)):grant)
+ const requestedWrite=requestedFull||(single&&!knowledgeTask&&eligible&&grant===true)
+ const continuing=priorGoal&&!explicitReadOnly(draft)&&(requestedWrite||planning||requested==='implementation')?priorGoal:null
  const savedGoal=continuing||runOptions.goal
  const goal=single||planning?{
-   kind:requested,targets:[],tests:[],...savedGoal,
+   kind:requested,targets:[],tests:[],...savedGoal,...(role==='architect'&&{kind:'report'}),
    original:continuing?.original||draft.trim(),
    criteria:continuing?[...new Set([...continuing.criteria,...runOptions.criteria||[]])]:runOptions.criteria??savedGoal?.criteria??[]
  }:undefined
- const goalProblem=single&&draft.trim()?knowledgeTask&&!project?'知识交付需要连接项目。':goalIssue(goal,[{role,kind:goal.kind,task:draft,criterion:goal.criteria.join(' '),
+ const pendingRisk=followId&&(detail.architectureRisk||detail.resumeRisk||
+   detail.architecturePaused&&{reason:'原任务已暂停，需重新评估'})||runOptions.retryRisk
+ const impact=single&&draft.trim()&&role!=='architect'&&(goal.kind==='implementation'||requestedWrite)&&
+   (pendingRisk?{level:'required',reason:pendingRisk.reason}:architectureImpact({prompt:draft,goal,writable:requestedWrite}))
+ const routeToLead=impact?.level==='required'||impact?.level==='review'
+ const fullAccess=!routeToLead&&requestedFull
+ const write=!routeToLead&&requestedWrite
+ const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
+ const goalProblem=single&&draft.trim()?architectImplementation?'架构师只读，实施任务请改派主控。':knowledgeTask&&!project?'知识交付需要连接项目。':routeToLead?planIssue(goal):goalIssue(goal,[{role,kind:goal.kind,task:draft,criterion:goal.criteria.join(' '),
    renderAudio:makeSound,access:fullAccess?'full':write?'write':settings?.access==='isolated'?'isolated':'read'}]):''
  const approvalKey=JSON.stringify([data.path,role,followId,settings?.revision,project?.git?.branch,fullAccess,write,team,planning,includeAudio,makeSound,!!runOptions.visual,runOptions.useMemory??data.memorySettings?.recall,draft,goal])
  const openProject=()=>{if(!demo){toggle(false);show('project')}}
@@ -465,7 +495,7 @@ function App(){
  const recent=tasks.filter(t=>!t.parent&&!busy(t)&&t.status!=='review'&&(t.status!=='done'||(t.verdict&&t.verdict!=='pending')))
  const pins=(data.desk?.pins||[]).filter(k=>visible.includes(k))
  const scope=currentPath&&settings?.access!=='isolated'?data.path:data.scratch||'独立目录'
- const mode=fullAccess?'完全权限':write?'项目写入':settings?.access==='isolated'?'独立目录':'只读'
+ const mode=routeToLead?'主控只读':fullAccess?'完全权限':write?'项目写入':settings?.access==='isolated'?'独立目录':'只读'
  const underway=active.filter(t=>!t.awaitingReply)
  const running=underway.filter(t=>t.dispatchPhase!=='executing')
  function move(next){setDemo(false);if(next==='agents')manage(managed);else go(next)}
@@ -480,6 +510,10 @@ function App(){
    if(inputs[freshKey]?.trim()){fail('新对话还有未发送的内容，请先保留或清空草稿。');input.current?.focus();return}
    const nextTeam=!!detail.team,nextAudio=nextTeam&&!!detail.includeAudio
    const options={criteria,lines:criteria.join('\n'),goal:detail.goal,verifyEntries:record.criteria.some(c=>c.entryId)}
+   if(detail.architectureRisk||detail.architecturePaused||detail.resumeRisk){
+     options.retryFrom=detail.id
+     options.retryRisk=detail.architectureRisk||detail.resumeRisk||{reason:'原任务已暂停，需重新评估'}
+   }
    // A retry should never attach more project knowledge than the reviewed run.
    if(record.revision!==undefined)options.knowledgeIds=record.knowledge.map(e=>e.id)
    changeMode(false)
@@ -506,14 +540,17 @@ function App(){
   {selectable&&<ChatMode task={detail} following={!!followId} change={changeMode}/>}
   {recovered&&<div className="notice am-advice" role="status">任务已结束，未发送的补充已保留为追问草稿。</div>}
   {!demo&&<ParallelBar data={data} roles={roles} active={active} role={role} draft={draft}
-   request={{selected:runOptions.independent?['art','review']:[role],team,writable:write,fullAccess}}
+   request={{selected:runOptions.independent?['art','review']:[routeToLead?'lead':role],team,writable:write,fullAccess}}
    saving={savingParallel} sending={sending} change={changeParallel}/>}
   {planning&&<div className="dp-info">主控先只读拆解，生成清单供你审核。点击「一键派发」后，成员才会按各自权限执行。</div>}
+  {routeToLead&&<div className="dp-info" role="status">{impact.reason}。发送后由主控只读拆解，{impact.level==='required'?'安排架构师先设计':'判断是否需要架构师'}。审核清单和权限后才会实施。</div>}
   {priorGoal&&!continuing&&single&&!explicitReadOnly(draft)&&<div className="dp-info">
     本轮单独验收。继续原实施任务时请核对范围并重新确认权限。
     <button className="link" onClick={()=>{setOptions({...runOptions,goal:priorGoal});show('goal')}}>沿用实施要求</button>
   </div>}
-  {goalProblem&&<p role="alert" className="warning">{goalProblem} <button className="link" onClick={()=>show('goal')}>核对交付要求</button></p>}
+  {goalProblem&&<p role="alert" className="warning">{goalProblem} {architectImplementation?<button className="link" onClick={()=>{
+    if(!prepareTask({route:'plan',prompt:draft,original:draft,criteria:goal.criteria,kind:'implementation'}))fail('主控拆解已有未发送的草稿，请先保留或清空草稿。')
+  }} title="仅复制当前文字和验收标准，保留原稿。发送前请核对范围和权限。">填入主控草稿</button>:<button className="link" onClick={()=>show('goal')}>核对交付要求</button>}</p>}
   {fullAccess&&!data.fullAccessUsed&&<div className="notice am-risk am-advice" role="status"><ShieldAlert/><div>
    <strong>{project?'本项目':'独立空间'}首次使用完全权限</strong> · 发送后直接执行，可读写工作目录外的文件、运行命令并联网。只在首次使用时提醒。
    {project?.git?.reason&&<div>{project.git.reason}。请保留已有改动并遵守项目规则。</div>}
@@ -521,7 +558,7 @@ function App(){
   {write&&!canWrite&&<div className="notice am-risk am-advice" role="status"><ShieldAlert/><span>项目写入暂不可用。{project?.git?.reason||'请检查工作区和 Force Text'}。可切换为只读。</span><button className="link" disabled={spinning} onClick={refresh}>重新检查</button></div>}
   <textarea ref={input} placeholder={planning?'描述整体目标、交付物和限制…':followId?'继续和'+roles[role][0]+' Agent 对话…':'给'+roles[role][0]+' Agent 分配任务…'} maxLength={6000} value={draft} disabled={sending} rows={2} onChange={e=>text(e.target.value)}
    onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
-  <div className="between"><div className="row choices"><span className={cls('subtle',fullAccess&&'am-risk')} title={fullAccess?[data.path||data.scratch,project?.git?.reason].filter(Boolean).join('\n'):undefined}>{fullAccess?<ShieldAlert/>:<LockKeyhole/>}{fullAccess?'完全权限':write?'项目写入':settings?.access==='isolated'?'独立目录':'只读'}</span>
+  <div className="between"><div className="row choices"><span className={cls('subtle',fullAccess&&'am-risk')} title={fullAccess?[data.path||data.scratch,project?.git?.reason].filter(Boolean).join('\n'):undefined}>{fullAccess?<ShieldAlert/>:<LockKeyhole/>}{mode}</span>
    {!creating&&role==='lead'&&<button className={cls('option',planning&&'on')} aria-pressed={planning} onClick={()=>{allow(false);plan(!planning);group(false);addAudio(false)}} title="先审清单，再按权限派发，最后主控汇总"><Network/>主控任务派发</button>}
    {!creating&&role==='lead'&&!followId&&<button className={cls('option',team&&'on')} onClick={()=>{allow(false);plan(false);group(!team);addAudio(false)}} title="5 个阶段，默认 7 次 Codex，可选音效"><UsersRound/>{team?'团队协作 · '+(includeAudio?8:7)+' 次':'团队协作'}{team&&<Check/>}</button>}
    {team&&<button className={cls('option',includeAudio&&'on')} aria-pressed={includeAudio} onClick={()=>addAudio(!includeAudio)}><AudioLines/>含音效{includeAudio&&<Check/>}</button>}
@@ -529,9 +566,9 @@ function App(){
    <button aria-label="知识与验收" className={cls('option',Object.keys(runOptions).length&&'on')} onClick={()=>show('setup')}><ClipboardList/>知识与验收{currentPath&&settings?.access!=='isolated'&&!runOptions.independent&&(runOptions.useMemory??data.memorySettings?.recall)&&' · 记忆'}{runOptions.criteria?.length>0&&' · '+runOptions.criteria.length}{runOptions.learn&&<Check/>}{runOptions.visual&&(runOptions.independent?' · 双人审图':' · 已选图')}</button>
    {goal&&<button aria-label="交付要求" className={cls('option',(savedGoal||goal.kind==='implementation')&&'on')} disabled={sending} onClick={()=>show('goal')}>
      <FileCode2/>交付要求 · {kindLabels[goal.kind]}{goal.kind==='implementation'&&(goal.outputs?.length?' · '+goal.outputs.length+' 个非文件目标':' · '+goal.targets.length+' 个目标 / '+goal.tests.length+' 项必测')}</button>}
-   {configuredFull&&<button className="option" onClick={()=>{keepReadOnly(fullAccess);allow(!fullAccess);fail('')}}>{fullAccess?'仅本次只读':'恢复完全权限'}</button>}
-   {eligible&&single&&!knowledgeTask&&<button className={cls('option',write&&'on')} onClick={()=>canWrite?allow(!write):openProject()} title={canWrite?'本次允许修改项目文件':project?.git?.reason||'请先连接 Unity 项目'}><FileCode2/>{write?'取消写入':canWrite?'允许写入':project?'查看写入条件':'连接项目'}</button>}
-   </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||!!goalProblem||sending||savingParallel||!data.codex.available||!!data.issue||(write&&!canWrite)} onClick={()=>submit()}>{sending?'提交中':planning?'生成派发清单':'发送'}<ArrowUp size={16}/></button></div>
+   {configuredFull&&!routeToLead&&<button className="option" onClick={()=>{keepReadOnly(fullAccess);allow(!fullAccess);fail('')}}>{fullAccess?'仅本次只读':'恢复完全权限'}</button>}
+   {eligible&&single&&!knowledgeTask&&!routeToLead&&<button className={cls('option',write&&'on')} onClick={()=>canWrite?allow(!write):openProject()} title={canWrite?'本次允许修改项目文件':project?.git?.reason||'请先连接 Unity 项目'}><FileCode2/>{write?'取消写入':canWrite?'允许写入':project?'查看写入条件':'连接项目'}</button>}
+   </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||!!goalProblem||sending||savingParallel||!data.codex.available||!!data.issue||(write&&!canWrite)} onClick={()=>submit()}>{sending?'提交中':planning?'生成派发清单':routeToLead?'交给主控拆解':'发送'}<ArrowUp size={16}/></button></div>
  </div>
  return <ProjectRoles.Provider value={roles}><div className={cls('app',dark&&'dark',drawer&&'expanded')}>
  {drawer&&<div className="mask" onClick={()=>toggle(false)}/>}

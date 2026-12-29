@@ -140,6 +140,9 @@ export function createProfiles(db, roles, path = '') {
     if (value.pipeline === undefined && Array.isArray(value.mcp) && value.mcp.includes('unityMCP')) {
       value = { ...value, mcp: value.mcp.filter(name => name !== 'unityMCP'), pipeline: true }
     }
+    // Never inherit a write grant for architecture assessment, even from an
+    // old template or a profile imported from a different installation.
+    if (role === 'architect') value = { ...value, access: 'read' }
     return { ...currentPrompt(role,normalize(value)), revision: row?.revision ?? 0 }
   }
   function persist(role, value, revision) {
@@ -157,6 +160,7 @@ export function createProfiles(db, roles, path = '') {
     save(role, config, revision, catalog) {
       requireRole(role)
       const clean = currentPrompt(role,normalize(config))
+      check(role !== 'architect' || clean.access === 'read', '内置架构师只允许只读项目权限')
       if (Object.hasOwn(config, 'revision')) check(config.revision === revision, conflict)
       bind(clean, catalog)
       return persist(role, clean, revision)

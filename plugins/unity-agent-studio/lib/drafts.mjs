@@ -31,7 +31,8 @@ function checkReview(value,record){
 function checkRework(value,root,editions,agents){
   const {latestId,items}=editions.versions(root.id)
   if(latestId!==root.id)throw Error('已有更新的交付，请在最新版本返工')
-  if(!only(value,['mode','rows','useMemory','quick'])||!['linked','advanced','edit','preview'].includes(value.mode)||
+  if(!only(value,['mode','rows','useMemory','quick','architectureReview'])||!['linked','advanced','edit','preview'].includes(value.mode)||
+    value.architectureReview!==undefined&&typeof value.architectureReview!=='boolean'||
     typeof value.useMemory!=='boolean'||!Array.isArray(value.rows)||value.rows.length!==root.dispatch.tasks.length)
     throw Error('返工草稿格式无效')
   for(const [i,row] of root.dispatch.tasks.entries()){
@@ -69,13 +70,15 @@ export function createDrafts(db,{detail,editions,acceptance,settings,changedDesk
   const update=db.prepare('UPDATE task_drafts SET revision=?,updated=?,basis=?,body=? WHERE project=? AND task=? AND kind=? AND revision=?')
   const key=(t,kind)=>[t.path,t.id,kind]
   const lookup=(t,kind)=>read.get(...key(t,kind))||{revision:''}
-  function context(t,kind){
+  function context(t,kind,architectureReview=false){
     if(t.status!=='done'&&(kind!=='rework'||!['stopped','failed'].includes(t.status)))throw Error('任务尚未完成')
     const record=acceptance.checklist(t)
     if(kind==='review')return {record,basis:String(record.version)}
     if(t.role!=='lead'||!t.dispatch?.approvedAt||!t.dispatch.tasks?.length)throw Error('请选择已审核的主控派发')
     const {agents,...scope}=settings()
-    const revisions=['lead',...t.dispatch.tasks.map(r=>r.role)].map(k=>[k,agents[k]?.revision,agents[k]?.access])
+    const roles=['lead',...t.dispatch.tasks.map(r=>r.role)]
+    if(architectureReview&&!roles.includes('architect'))roles.push('architect')
+    const revisions=roles.map(k=>[k,agents[k]?.revision,agents[k]?.access])
     return {agents,basis:digest(JSON.stringify([t.dispatch.version,record.version,revisions,scope]))}
   }
   function store(t,kind,revision,value,basis){
@@ -94,26 +97,30 @@ export function createDrafts(db,{detail,editions,acceptance,settings,changedDesk
     if(action==='draft.save')keys.push('basis','value','recheck')
     if(!['review','rework','producer'].includes(kind)||!only(p,keys))throw Error('草稿请求无效')
     const t=producer?{path:p.path,id:''}:detail(id),current=lookup(t,kind)
-    const {record,basis,agents}=producer?{basis:'1'}:context(t,kind)
+    const previous=current.body?JSON.parse(current.body):null
+    const {record,basis,agents}=producer?{basis:'1'}:context(t,kind,previous?.architectureReview)
     const stale=!!current.body&&basis!==current.basis
-    if(action==='draft.get')return {basis,stale,revision:current.revision,updated:current.updated,value:current.body?JSON.parse(current.body):null}
+    if(action==='draft.get')return {basis,stale,revision:current.revision,updated:current.updated,value:previous}
     if(revision!==current.revision)throw Error(changed)
-    if(action==='draft.discard')return store(t,kind,revision,null,basis)
+    if(action==='draft.discard')return store(t,kind,revision,null,previous?.architectureReview?context(t,kind).basis:basis)
     if(p.basis!==basis||stale&&p.recheck!==true)throw Error(outdated)
     if(producer){if(value!==null)checkProducer(value)}
     else if(kind==='review')checkReview(value,record)
     else checkRework(value,t,editions,agents)
-    return store(t,kind,revision,value,basis)
+    const next=kind==='rework'&&!!value.architectureReview!==!!previous?.architectureReview
+      ?context(t,kind,value.architectureReview).basis:basis
+    return store(t,kind,revision,value,next)
   }
   function check(t,kind,p){
     const current=lookup(t,kind)
     // A caller without an open draft can still approve a newly prepared list.
     if(!current.body&&p.draftRevision===undefined)return
     if(!current.body||p.draftRevision!==current.revision)throw Error(changed)
-    if(context(t,kind).basis!==current.basis)throw Error(outdated)
     const value=JSON.parse(current.body)
+    if(context(t,kind,value.architectureReview).basis!==current.basis)throw Error(outdated)
     const match=kind==='review'?isDeepStrictEqual(value.items,p.items):
-      value.mode!=='edit'&&value.useMemory===p.useMemory&&isDeepStrictEqual(reworkInputs(value.rows),p.tasks)
+      value.mode!=='edit'&&!!value.architectureReview===!!p.architectureReview&&
+      value.useMemory===p.useMemory&&isDeepStrictEqual(reworkInputs(value.rows),p.tasks)
     if(!match)throw Error('提交内容与草稿不一致，请重新核对')
     return current
   }

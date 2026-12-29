@@ -1,10 +1,40 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {DatabaseSync} from 'node:sqlite'
 import {workspace} from './workspace.mjs'
 import {nameOf} from '../lib/dispatch.mjs'
+import {customAgents} from '../lib/custom-agents.mjs'
+import {createProfiles} from '../lib/profiles.mjs'
 
 const spec={name:'性能优化',base:'code'}
 const active=(w,opts={})=>w.send('agent.create',{path:w.a,...spec,...opts})
+test('upgrading an existing project keeps its same-name custom architect and seeds the built-in once',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const before={code:'程序。实现功能。'},path='/project'
+  createProfiles(db,before)
+  const legacy=customAgents(db,before)
+  legacy.profiles(path)
+  const {role,scope}=legacy.change('agent.create',{path,name:'架构师',base:'code'},()=>false)
+  const preferences=scope.save(role,{...scope.all()[role],prompt:'项目里的既有偏好',access:'write'},0)
+  const after={...before,architect:'架构师。分析设计。'}
+  const global=createProfiles(db,after)
+  const template=global.save('architect',{...global.all().architect,prompt:'我的架构评估要求'},0)
+  const upgraded=customAgents(db,after)
+  const profiles=upgraded.profiles(path).all()
+  assert.deepEqual(profiles[role],preferences)
+  assert.deepEqual(profiles.architect,template)
+  assert.equal(nameOf(role),'架构师（项目自定义）')
+  assert.equal(nameOf('architect'),'架构师')
+  assert.equal(upgraded.list(path)[0].name,'架构师')
+  global.reset('architect',1)
+  assert.deepEqual(upgraded.profiles(path).all(),profiles)
+  const archived=upgraded.change('agent.archive',{path,role,archived:true,revision:1},()=>false)
+  assert.deepEqual(archived.scope.all().architect,template)
+  assert.equal(archived.scope.has(role),false)
+  const restored=upgraded.change('agent.archive',{path,role,archived:false,revision:2},()=>false)
+  assert.deepEqual(restored.scope.all()[role],{...preferences,revision:3})
+})
 test('custom roles are per-project, independent, reusable and read-only by default',async t=>{
   const w=workspace(t)
   await assert.rejects(w.send('agent.create',{path:'',...spec}),/项目/)
@@ -58,7 +88,7 @@ test('archiving hides execution and preserves history, credentials cannot be rep
 test('rejects forged, duplicate and reserved identities or implicit grants',async t=>{
   const w=workspace(t)
   await w.open(w.a)
-  for(const bad of [{name:'主控'},{name:' '},{name:'a\nx'},{name:'../path'},{name:'a'.repeat(27)},{base:'lead'},{base:'toString'},{access:'full'},{role:'art'}])
+  for(const bad of [{name:'主控'},{name:'架构师'},{name:' '},{name:'a\nx'},{name:'../path'},{name:'a'.repeat(27)},{base:'lead'},{base:'toString'},{access:'full'},{role:'art'}])
     await assert.rejects(active(w,bad))
   await active(w)
   await assert.rejects(active(w),/重名|重复|已存在/)
