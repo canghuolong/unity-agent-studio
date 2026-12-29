@@ -87,13 +87,14 @@ export function DeskInbox({data,roles,go,filter,setFilter,time,Sheet,tasksChange
     fail('')
     rpc('desk.list',{path:data.path,kind,offset}).then(r=>{
       if(!active)return
-      if(offset&&r.total<=offset){setFilter({kind,offset:Math.max(0,offset-r.pageSize)});return}
+      if(offset&&r.total<=offset){setFilter({kind,offset:Math.floor(Math.max(0,r.total-1)/r.pageSize)*r.pageSize});return}
       put({...r,key})
     }).catch(e=>{if(active)fail(e.message)})
     return ()=>{active=false}
   },[key])
   const page=result?.key===key?result:null
-  const actions=useTaskActions({data,roles,Sheet,scope:key,items:kind==='review'?page?.items:[],changed:tasksChanged})
+  const actions=useTaskActions({data,roles,Sheet,scope:kind,items:kind==='review'?page?.items:[],
+    across:kind==='review'&&page&&page.total>page.pageSize&&{source:'review'},total:page?.selectable,changed:tasksChanged})
   return <section className="desk-inbox" aria-label="待我处理">
     <div className="between desk-head"><h1>待我处理</h1>
       <button className="primary" onClick={()=>go('create')}><Plus/>新任务</button>

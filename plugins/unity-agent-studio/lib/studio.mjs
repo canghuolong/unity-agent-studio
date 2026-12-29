@@ -96,8 +96,6 @@ export function createStudio(dataDir, services={}) {
     }
     return result
   }
-  const desk=createDesk(db,detail)
-  const removeTasks=createTaskDeletion(db)
   const editor=editorJobs({verify:services.verifyEditor,checkPath,
     get:p=>{
       const task=detail(p.id)
@@ -105,6 +103,8 @@ export function createStudio(dataDir, services={}) {
       return acceptance.dispatch('acceptance.get',task,{},save)
     },
     attach:(p,file,proof)=>reviewAction('acceptance.attach',detail(p.id),{...file,version:p.version,share:p.share},proof)})
+  const desk=createDesk(db,detail,editor.currentId)
+  const removeTasks=createTaskDeletion(db)
   let path=db.prepare("SELECT value FROM prefs WHERE key='project'").get()?.value||''
   db.exec(`CREATE TABLE IF NOT EXISTS workspace_projects(
       path TEXT PRIMARY KEY, version TEXT NOT NULL, opened INTEGER NOT NULL);
@@ -211,7 +211,7 @@ export function createStudio(dataDir, services={}) {
       AND (?='' OR json_extract(body,'$.role')=?)
       AND (?='' OR instr(lower(json_extract(body,'$.prompt')),lower(?))>0)
       AND (?='' OR (json_extract(body,'$.status')='done' AND COALESCE(json_extract(body,'$.verdict'),'pending')=?))
-      ORDER BY created DESC,rowid DESC LIMIT 51 OFFSET ?`)
+      ORDER BY created DESC,rowid DESC LIMIT ? OFFSET ?`)
   function state(){
     // Keep outstanding questions reachable even after a long-running task
     // has fallen outside the recent-history window. Do not expose its body.
@@ -239,7 +239,7 @@ export function createStudio(dataDir, services={}) {
     if(p.scope==='project'&&path)return profiles
     throw Error('请选择项目配置或全局模板')
   }
-  function history(p){
+  function history(p,selectAll=false){
     checkPath(p)
     const {role='',query='',offset=0,verdict='',archived=false}=p
     if(typeof role!=='string'||(role&&!profiles.has(role)&&!custom.list(path).some(r=>r.role===role))||typeof query!=='string'||query.length>140||
@@ -247,20 +247,22 @@ export function createStudio(dataDir, services={}) {
     const items=[],scans=new Map()
     // A stored manual approval can be stale. Filter on the live decision
     // before paginating so stale records never occupy accepted rows.
-    let skip=verdict?offset:0,from=skip?0:offset
-    while(items.length<=50){
-      const rows=findTasks.all(path,+archived,role,role,query.trim(),query.trim(),verdict,verdict,from)
-      for(const row of rows){
-        const item=taskBrief(row,scans)
-        if(verdict&&item.verdict!==verdict&&!(verdict==='pending'&&!item.verdict))continue
-        if(skip)skip--
-        else items.push(item)
+    let skip=verdict?offset:0
+    const rows=findTasks.iterate(path,+archived,role,role,query.trim(),query.trim(),verdict,verdict,
+      selectAll||verdict?-1:51,verdict?0:offset)
+    for(const row of rows){
+      const item=taskBrief(row,scans)
+      if(verdict&&item.verdict!==verdict&&!(verdict==='pending'&&!item.verdict))continue
+      if(skip){skip--;continue}
+      if(selectAll){
+        if(idle(item))items.push({id:item.id,status:item.status,verdict:item.verdict,archived})
+      }else{
+        if(editor.currentId(path)===item.id)item.verifying=true
+        items.push(item)
         if(items.length>50)break
       }
-      if(rows.length<51)break
-      from+=51
     }
-    return {items:items.slice(0,50),more:items.length>50}
+    return selectAll?items:{items:items.slice(0,50),more:items.length>50}
   }
   function detail(id){
     if(typeof id!=='string') throw Error('无效的任务编号')
@@ -268,27 +270,67 @@ export function createStudio(dataDir, services={}) {
     if(!r)throw Error('当前项目没有这项任务')
     return JSON.parse(r.body)
   }
+  function idle({id,status}){
+    return ['done','failed','stopped'].includes(status)&&!running.has(id)&&editor.currentId(path)!==id
+  }
   function assertIdle(id){
     const t=detail(id)
-    if(!['done','failed','stopped'].includes(t.status)||running.has(id)||editor.current(t))
+    if(!idle(t))
       throw Error('请先结束执行、处理待审核清单或等待 Unity 验证完成，再管理任务及其关联记录。')
     return t
   }
+  // Freeze the exact filtered IDs on selection. Large batches only need to
+  // send a handle and any unchecked rows, even for both steps of deletion.
+  const selections=new Map()
+  function checkRevision(revision){
+    if(revision!==desk.revision(path))throw Error('任务列表已变化，请刷新后重新选择')
+  }
+  function selectTasks(p){
+    checkPath(p)
+    const {source,revision}=p
+    const keys=['path','source','revision']
+    if(source==='history')keys.push('role','query','verdict','archived')
+    if(!['review','history'].includes(source)||Object.keys(p).some(k=>!keys.includes(k)))throw Error('任务选择范围无效')
+    checkRevision(revision)
+    const items=source==='review'?desk.reviews(path).filter(idle):history(p,true)
+    const selection=randomUUID()
+    if(selections.size>=16)selections.delete(selections.keys().next().value)
+    selections.set(selection,{path,revision,ids:items.map(t=>t.id)})
+    return {selection,items}
+  }
+  function selectedIds(p){
+    if(p.selection===undefined){
+      if(p.revision!==undefined)checkRevision(p.revision)
+      return p.ids
+    }
+    const saved=selections.get(p.selection)
+    if(!saved||saved.path!==path)throw Error('跨页选择已失效，请重新选择')
+    checkRevision(saved.revision)
+    const {except=[]}=p
+    if(!Array.isArray(except))throw Error('取消勾选的任务无效')
+    const excluded=new Set(except)
+    const ids=saved.ids.filter(id=>!excluded.has(id))
+    if(ids.length+except.length!==saved.ids.length)throw Error('取消勾选的任务无效')
+    return ids
+  }
   function manageTasks(p){
     checkPath(p)
-    const {ids,operation}=p
-    const keys=['path','ids','operation']
+    const {operation}=p
+    const keys=['path','operation',...(p.selection===undefined?['ids','revision']:['selection','except'])]
     if(operation==='delete')keys.push('token','confirmed')
-    if(!['skip','unskip','archive','restore','delete'].includes(operation)||Object.keys(p).some(k=>!keys.includes(k))||
-      !Array.isArray(ids)||!ids.length||ids.length>50||ids.some(id=>typeof id!=='string'||!id||id.length>128)||
-      new Set(ids).size!==ids.length)throw Error('请选择当前页的任务，每次最多 50 项')
+    if(!['skip','unskip','archive','restore','delete'].includes(operation)||Object.keys(p).some(k=>!keys.includes(k)))
+      throw Error('任务操作无效')
     db.exec('BEGIN IMMEDIATE')
     try{
+      const ids=selectedIds(p)
+      if(!Array.isArray(ids)||!ids.length||ids.some(id=>typeof id!=='string'||!id||id.length>128)||
+        new Set(ids).size!==ids.length)throw Error('请选择有效的任务')
       let result
       if(operation==='delete'){
         result=removeTasks(path,ids,p,assertIdle)
       }else{
-        for(const t of ids.map(assertIdle)){
+        for(const id of ids){
+          const t=assertIdle(id)
           if(operation==='skip'||operation==='unskip')acceptance.setSkipped(t,operation==='skip')
           else{
             if(!!t.archived===(operation==='archive'))throw Error('归档状态已变化，请刷新任务记录')
@@ -960,6 +1002,7 @@ export function createStudio(dataDir, services={}) {
         return {id:root.id}
       }
       case 'history': return history(p)
+      case 'tasks.selection':return selectTasks(p)
       case 'tasks.manage':return manageTasks(p)
       case 'editor.verify':case 'editor.result':case 'editor.cancel':return editor.dispatch(action,p)
       case 'acceptance.check': case 'acceptance.select':

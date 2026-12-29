@@ -2,6 +2,8 @@
 .task-actions{position:sticky;top:0;z-index:3;background:var(--bg);padding:5px 0;flex-wrap:wrap;gap:4px 12px;font-size:13px}
 .desk-inbox>.task-actions{margin:0 0 9px}
 .task-actions label,.task-select-row,.task-delete label{cursor:pointer;min-height:34px}
+.task-actions>.link{align-self:center;font-size:13px;min-height:34px;white-space:nowrap}
+.task-actions>small[aria-live]{white-space:nowrap}
 .task-select-row{width:32px;flex:none;justify-content:center}
 .record-scope{white-space:nowrap;align-self:center}
 .list.task-records{display:grid;grid-template-columns:32px minmax(0,1fr)}
@@ -45,6 +47,7 @@
 @media(max-width:550px){
   .task-records>button small:first-of-type{white-space:normal;line-height:1.45}
   .task-actions{gap:2px 10px}
+  .task-actions>.link{font-size:12px}
   .task-actions-buttons{width:100%;margin:0;gap:2px}
   .task-actions-buttons button{padding:7px 8px;gap:4px;font-size:12px}
   .task-actions-buttons .task-actions-remove{margin-left:auto}

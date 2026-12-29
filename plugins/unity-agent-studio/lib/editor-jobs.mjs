@@ -63,9 +63,12 @@ export function editorJobs({verify=verifyEditor,get,attach,checkPath}){
     })()
     return {jobId,status:job.status}
   }
+  function currentId(path){
+    return active&&active.path===path&&!active.controller.signal.aborted?active.id:null
+  }
   function current(t){
-    if(active?.path===t.path&&active.id===t.id&&!active.controller.signal.aborted)
+    if(t.id&&currentId(t.path)===t.id)
       return {jobId:active.jobId,mode:active.mode,filter:active.filter}
   }
-  return {current,invalidate,dispatch,busy:()=>!!active}
+  return {current,currentId,invalidate,dispatch,busy:()=>!!active}
 }

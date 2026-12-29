@@ -4,7 +4,7 @@ const kinds=['reply','plan','review']
 const defaults=['code','art','audio']
 const pageSize=6
 
-export function createDesk(db,detail){
+export function createDesk(db,detail,currentVerification){
   db.exec('CREATE TABLE IF NOT EXISTS task_visits(project TEXT PRIMARY KEY,task TEXT NOT NULL,tab INTEGER NOT NULL)')
   const remember=db.prepare('INSERT OR REPLACE INTO task_visits VALUES(?,?,?)')
   const last=db.prepare(`SELECT t.id,v.tab,json_extract(t.body,'$.role') role,
@@ -36,8 +36,8 @@ export function createDesk(db,detail){
     cache=null
   }
   function index(path){
-    const external=version.get().data_version
-    if(cache?.path===path&&cache.external===external)return cache
+    const external=version.get().data_version,verifying=currentVerification(path)
+    if(cache?.path===path&&cache.external===external&&cache.verifying===verifying)return cache
     const reply=[],plan=[],latest=new Map(),continued=new Set(),batches=new Set()
     for(const r of rows.iterate(path)){
       if(r.status==='running'&&r.question)reply.push(r.id)
@@ -60,10 +60,11 @@ export function createDesk(db,detail){
     plan.unshift(...rework.keys())
     const review=[...current.values()].filter(r=>r.status==='done'&&!rework.has(r.id)&&r.verdict!=='skipped'&&
       ((r.verdict??'pending')==='pending'||reviewDraft.has(r.id))&&!continued.has(r.id))
-      .sort((a,b)=>b.created-a.created).map(r=>r.id)
-    const groups={reply,plan,review}
+      .sort((a,b)=>b.created-a.created).map(({id,status,verdict})=>({id,status,verdict:verdict||'pending'}))
+    const groups={reply,plan,review:review.map(t=>t.id)}
     const counts=Object.fromEntries(kinds.map(k=>[k,groups[k].length]))
-    cache={path,external,revision:++revision,groups,counts,rework,reviewDraft,batches,waiting:new Set([...reply,...plan])}
+    const selectable=review.filter(t=>t.id!==verifying)
+    cache={path,external,verifying,revision:++revision,groups,selectable,counts,rework,reviewDraft,batches,waiting:new Set([...reply,...plan])}
     return cache
   }
   function pins(path,profiles){
@@ -93,7 +94,7 @@ export function createDesk(db,detail){
   }
   function list({path,offset=0,kind=''}){
     if((kind!==''&&!kinds.includes(kind))||!Number.isSafeInteger(offset)||offset<0)throw Error('待办查询条件无效')
-    const {groups,revision,rework,reviewDraft}=index(path)
+    const {groups,revision,rework,reviewDraft,verifying,selectable}=index(path)
     const items=[]
     let total=0
     for(const category of kind?[kind]:kinds){
@@ -102,14 +103,14 @@ export function createDesk(db,detail){
       for(const id of group.slice(start,start+pageSize-items.length)){
         const t=detail(id)
         const pair=category==='review'&&audioPair(t)
-        items.push({id,kind:category,...(pair&&{pair}),role:t.role,created:t.created,prompt:t.prompt.slice(0,140),
+        items.push({id,kind:category,...(pair&&{pair}),...(id===verifying&&{verifying:true}),role:t.role,created:t.created,prompt:t.prompt.slice(0,140),
           ...(category==='review'&&{status:t.status,verdict:t.verdict||'pending'}),
           ...(t.dispatch?.approvedAt&&{edition:t.dispatch.edition||1}),
           ...(rework.has(id)&&{rework:true,updated:rework.get(id)}),...(reviewDraft.has(id)&&{reviewDraft:true}),
           ...(category==='reply'&&{question:t.question.items[0].question.slice(0,180)})})
       }
     }
-    return {items,total,pageSize,revision}
+    return {items,total,pageSize,revision,...(kind==='review'&&{selectable:selectable.length})}
   }
-  return {changed,summary,pin,list,visit}
+  return {changed,summary,pin,list,visit,revision:path=>index(path).revision,reviews:path=>index(path).selectable}
 }
