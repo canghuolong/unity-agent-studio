@@ -135,6 +135,9 @@ export function repairPatch(scope,raw){
     if(!proposal||Object.keys(proposal).sort().join(',')!=='original,replacement')throw invalid()
   }catch{throw invalid()}
   const source=checkRepair(scope)
+  // The proposal contract uses an exact echo to request human review.
+  if(proposal.original===scope.method.original&&proposal.replacement===proposal.original)
+    throw Error('程序模型未提出可安全应用的修改，玩法脚本保持原样。请人工核对预期与其他输入的行为。')
   const bytes=render(scope,source,proposal.original,proposal.replacement)
   return {...proposal,path:scope.script,beforeHash:source.hash,afterHash:digest(bytes)}
 }

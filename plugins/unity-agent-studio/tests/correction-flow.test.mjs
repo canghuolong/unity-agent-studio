@@ -523,3 +523,17 @@ test('test-first does not treat a new check alone as acceptance or accept a subs
     assert.notEqual(after.assessment.correction?.status,'verified',check)
   }
 })
+
+test('an unchanged suggestion calls for manual review and preserves the failed probe and generated test',async t=>{
+  const w=await caseFixture(t,{proposal:draft=>draft?design:{original:patch.original,replacement:patch.original}})
+  const done=await w.until((await w.approve()).runId)
+  assert.equal(done.phase,'blocked')
+  assert.equal(done.probe.status,'reproduced')
+  assert.equal(done.change,undefined)
+  assert.equal(done.completed.length,0)
+  assert.equal(w.starts.length,1)
+  assert.equal(w.read(),w.original)
+  assert.ok(w.exists(newPath)&&w.exists(newPath+'.meta'))
+  assert.match(done.reason.message,/未提出.*请人工/)
+  assert.doesNotMatch(done.reason.message,/超出/)
+})
