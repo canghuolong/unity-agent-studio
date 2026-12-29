@@ -128,7 +128,7 @@ export function DeskInbox({data,roles,go,filter,setFilter,time,Sheet,tasksChange
             <button className="desk-open" onClick={()=>go(row.role,row.id,false,row.rework?'draft':row.kind)}>
               <span className="desk-kind"><Icon/>{label}</span>
               <span className="desk-text"><strong title={row.question||row.prompt}>{row.question||title}</strong>
-                <OutcomeLine task={data.tasks.find(t=>t.id===row.id)||row}/>
+                <OutcomeLine task={data.tasks.find(t=>t.id===row.id)||row} verifying={row.verifying}/>
                 <small>{roles[row.role]?.[0]||row.role} Agent{row.edition&&' · 第 '+row.edition+' 版'} · {row.rework?'返工草稿 · ':row.reviewDraft?'验收草稿 · ':''}{row.question?row.prompt:time(row.updated||row.created,true)}</small>
               </span>
               <span className="desk-action">{row.rework?'审核返工':row.reviewDraft?'继续验收':action}<ChevronRight/></span>

@@ -12,7 +12,7 @@ const cwd = process.cwd();
 const prompt = '请检查 "hello" & echo $(whoami)\n不执行额外命令。';
 
 // Protocol transport only. No shell, installed Codex, network, or credentials required by these tests.
-function fixture(t, { turn, toolReply, steer, policy, mcp = 'disabled', auth = true, startError, authError,
+function fixture(t, { turn, toolReply, steer, policy, holdClose, mcp = 'disabled', auth = true, startError, authError,
   config = { mcp_servers: { sample: { enabled: true } } }, origins, inventory = [], status, start = {} } = {}) {
   const original = process.env.CODEX_APP_RUNTIME_CLI_PATH;
   process.env.CODEX_APP_RUNTIME_CLI_PATH = process.execPath;
@@ -57,7 +57,12 @@ function fixture(t, { turn, toolReply, steer, policy, mcp = 'disabled', auth = t
       queueMicrotask(() => handle(message));
       next();
     },
-    final(next) { queueMicrotask(() => { child.exitCode = 0; child.stdout.end(); child.emit('close', 0); }); next(); },
+    final(next) {
+      const close = () => { child.exitCode = 0; child.stdout.end(); child.emit('close', 0); };
+      if (holdClose) holdClose(close);
+      else queueMicrotask(close);
+      next();
+    },
   });
   const spawn = t.mock.method(cp, 'spawn', () => child);
   return { sent, events, spawn, run: options => runCodex({ cwd, prompt, onEvent: e => events.push(e), ...options }) };
@@ -891,4 +896,56 @@ test('refine and attach tools remain local to the authorized thread, with no pat
   assert.equal(setup.sandbox,'read-only')
   assert.deepEqual(setup.dynamicTools.map(t=>t.name).sort(),['studio_attach_wav','studio_refine_sfx'])
   assert.deepEqual(replies.sort((a,b)=>a[0]-b[0]).map(x=>x[1]),[false,false,false,false,false,false,true,true])
+})
+
+test('a repair proposal disables command execution, agents and outside tools and only receives one structured text request', async t=>{
+  const {run,spawn,sent}=fixture(t)
+  const outputSchema={type:'object',additionalProperties:false,properties:{original:{type:'string'}}}
+  await run({proposalOnly:true,outputSchema})
+  const argv=spawn.mock.calls[0].arguments[1]
+  for(const key of ['shell_tool','unified_exec','multi_agent','hooks','browser_use','computer_use','view_image','memories','goals'])
+    assert.equal(argv[argv.indexOf(key)-1],'--disable',key)
+  const thread=sent.find(m=>m.method==='thread/start').params
+  assert.equal(thread.sandbox,'read-only')
+  assert.equal(thread.dynamicTools,undefined)
+  assert.equal(thread.config.mcp_servers.sample.enabled,false)
+  const turn=sent.find(m=>m.method==='turn/start').params
+  assert.deepEqual(turn.outputSchema,outputSchema)
+  assert.equal(turn.input.length,1)
+  assert.equal(turn.input[0].text,prompt)
+  for(const grant of [{writable:true},{askUser:()=>{}},{pipeline:()=>{}},{readDelivery:()=>{}},{skills:[{}]},
+    {mcp:[{}]},{instructions:'run other tools'},{outputSchema:undefined}])
+    await assert.rejects(run({proposalOnly:true,outputSchema,...grant}),/只读修改建议/)
+  assert.equal(spawn.mock.calls.length,1)
+})
+test('unexpected tool events terminate the isolated correction proposal',async t=>{
+  const {run}=fixture(t,{turn:({emit})=>{
+    emit('item/started',{item:{type:'commandExecution'}})
+    emit('turn/completed',{turn:{status:'completed',items:[{type:'agentMessage',text:'{}'}]}})
+  }})
+  await assert.rejects(run({proposalOnly:true,outputSchema:{type:'object'}}),/只读修改建议/)
+})
+test('a correction proposal cannot request another user decision',async t=>{
+  const {run,sent}=fixture(t,{turn:({output})=>ask(output)})
+  await assert.rejects(run({proposalOnly:true,outputSchema:{type:'object'}}),/人工交互/)
+  assert.equal(sent.find(m=>m.id===101)?.error?.code,-32601)
+})
+
+test('proposal cleanup waits for the CLI to release the temporary working directory on success and error',async t=>{
+  for(const fail of [false,true]){
+    await t.test(fail?'refused':'returned',async t=>{
+      const hold=Promise.withResolvers()
+      const {run}=fixture(t,{holdClose:hold.resolve,...(fail&&{turn:({output})=>ask(output)})})
+      let settled=false
+      const pending=run({proposalOnly:true,outputSchema:{type:'object'}})
+      const result=fail?assert.rejects(pending,/人工交互/):pending
+      const outcome=result.finally(()=>{settled=true})
+      const close=await hold.promise
+      await new Promise(resolve=>setImmediate(resolve))
+      const early=settled
+      close()
+      await outcome
+      assert.equal(early,false)
+    })
+  }
 })

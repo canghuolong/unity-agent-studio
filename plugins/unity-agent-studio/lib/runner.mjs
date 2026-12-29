@@ -120,7 +120,7 @@ function skillRules(inventory, selected, existing, cwd) {
 }
 
 function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writable, fullAccess = false, signal, onEvent, askUser, onSteer, outputSchema, probe = false, pipeline, renderSound, refineSound, attachWav, proposeKnowledge,
-  model = '', effort = '', serviceTier = '', skills = [], mcp = [], instructions = '' }) {
+  model = '', effort = '', serviceTier = '', skills = [], mcp = [], instructions = '', proposalOnly = false }) {
   if (signal?.aborted) throw abortError();
   if (!isSpeed(serviceTier)) throw new Error('角色速度设置无效，请重新选择。');
   const hasPipeline = typeof pipeline === 'function';
@@ -133,14 +133,17 @@ function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writab
   const dynamicTools = [...(askUser ? [askTool] : []), ...(hasPipeline ? pipelineTools : []), ...Array.from(tools.values(), ([tool]) => tool)];
   const env = codexEnvironment();
   const sandbox = fullAccess ? 'danger-full-access' : writable ? 'workspace-write' : 'read-only';
+  const denied = ['shell_tool', 'unified_exec', 'multi_agent', 'multi_agent_v2', 'hooks', 'memories', 'goals',
+    'view_image', 'image_generation', 'browser_use', 'computer_use', 'code_mode', 'code_mode_host'];
   const child = cp.spawn(executable(), [
     'app-server', '--stdio', '--disable', 'plugins', '--disable', 'apps', '--disable', 'skill_mcp_dependency_install',
+    ...(proposalOnly ? [...denied.flatMap(feature => ['--disable', feature]), '-c', 'project_doc_max_bytes=0'] : []),
     ...(mcp.length ? ['--disable', 'mcp_lazy_stdio_startup'] : []),
     '-c', 'web_search="disabled"', '-c', 'approval_policy="never"', '-c', 'sandbox_mode="' + sandbox + '"',
   ], { cwd, env, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'ignore'] });
 
   return new Promise((resolveTask, reject) => {
-    let done = false, threadId, turnId, result = '', version = '', timer, retry;
+    let done = false, closed = false, threadId, turnId, result = '', version = '', timer, retry;
     let overrides, previousRules, developerInstructions, referenceContext;
     const waiting = new Map(mcp.map(({ name, tools }) => [name, tools]));
     let checking, retries = 0;
@@ -191,14 +194,24 @@ function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writab
       clearTimeout(retry);
       signal?.removeEventListener('abort', abort);
       if (error && turnId && child.stdin.writable) request(7, 'turn/interrupt', { threadId, turnId });
+      const settle = () => error ? reject(error) : resolveTask(value);
+      // Windows keeps the proposal's disposable cwd locked until the CLI
+      // exits. Wait for it on both success and failure, before the caller
+      // removes the directory or considers writing the proposed change.
+      const waitForClose = proposalOnly && !closed;
+      if (!closed) {
+        const fallback = setTimeout(() => { if (child.exitCode === null) child.kill(); }, 2500);
+        fallback.unref();
+        const deadline = waitForClose ? setTimeout(() => reject(error || new Error('只读建议进程未退出，已停止纠错。')), 5000) : undefined;
+        child.once('close', () => {
+          clearTimeout(fallback);
+          clearTimeout(deadline);
+          if (waitForClose) settle();
+        });
+      }
       child.stdin.end();
       lines.close();
-      // EOF normally stops the isolated instance and lets it clean up its subprocesses.
-      const fallback = setTimeout(() => { if (child.exitCode === null) child.kill(); }, 2500);
-      fallback.unref();
-      child.once('close', () => clearTimeout(fallback));
-      if (error) reject(error);
-      else resolveTask(value);
+      if (!waitForClose) settle();
     }
     function timeout(ms, text) {
       clearTimeout(timer);
@@ -208,7 +221,10 @@ function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writab
       finish(null, { available: true, version, detail: '本机 Codex 可用，账号查询超时，任务发送时将由 Codex 验证登录。' });
     }
     child.on('error', () => finish(new Error('无法启动 Codex，请检查安装路径和权限。')));
-    child.on('close', () => finish(new Error('Codex 进程提前退出，请检查本机 CLI 和配置。')));
+    child.on('close', () => {
+      closed = true;
+      finish(new Error('Codex 进程提前退出，请检查本机 CLI 和配置。'));
+    });
     child.stdin.on('error', () => finish(new Error('Codex 输入流意外关闭。')));
     lines.on('error', () => finish(new Error('Codex 输出流意外关闭。')));
     signal?.addEventListener('abort', abort, { once: true });
@@ -234,7 +250,7 @@ function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writab
         case 3: {
           overrides = mcpGrants(data.config.mcp_servers ?? {}, data.origins, mcp);
           previousRules = data.config.skills?.config;
-          const base = data.config.developer_instructions;
+          const base = proposalOnly ? '只返回结构化修改建议。禁止执行命令、调用工具或读写文件。' : data.config.developer_instructions;
           developerInstructions = base && instructions
             ? base + '\n\n以下为 Unity 工作台角色指令。如有冲突，遵守上文及项目 AGENTS.md 的限制。\n' + instructions
             : instructions || base;
@@ -347,6 +363,10 @@ function session({ cwd, prompt, image, readDelivery, deliveryImages = [], writab
     function notification(method, p) {
       if (!threadId || p.threadId !== threadId || (turnId && (p.turnId || p.turn?.id) !== turnId)) return;
       const item = p.item;
+      if (proposalOnly && [item, ...(p.turn?.items || [])].some(i => i &&
+        !['agentMessage','userMessage','reasoning','plan','contextCompaction'].includes(i.type))) {
+        return finish(new Error('只读修改建议不允许工具调用，已中止。'));
+      }
       switch (method) {
         case 'turn/started':
           turnId = p.turn.id;
@@ -427,7 +447,10 @@ export async function checkCodex() {
 }
 
 export async function runCodex({ cwd, prompt, image, readDelivery, deliveryImages = [], writable = false, fullAccess = false, signal, onEvent = () => {},
-  model, effort, serviceTier, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema }) {
+  model, effort, serviceTier, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema, proposalOnly }) {
+  if (proposalOnly && (writable || fullAccess || !outputSchema || image || deliveryImages.length || readDelivery ||
+      skills?.length || mcp?.length || instructions || pipeline || renderSound || refineSound || attachWav ||
+      proposeKnowledge || askUser || onSteer)) throw new Error('只读修改建议仅接受结构化文本请求。');
   if (!isAbsolute(cwd) || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请选择有效的项目绝对路径。');
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('请输入任务内容。');
   if (typeof fullAccess !== 'boolean' || (fullAccess && writable !== true)) throw new Error('完全权限需要明确的可写任务授权。');
@@ -437,5 +460,5 @@ export async function runCodex({ cwd, prompt, image, readDelivery, deliveryImage
     deliveryImages.some(url => !readDelivery || writable || typeof url !== 'string' || url.length > 233000 ||
       !/^data:image\/(png|jpeg);base64,[\w+/]+={0,2}$/.test(url))) throw new Error('交付截图需要匹配只读任务。');
   return session({ cwd: resolve(cwd), prompt, image, readDelivery, deliveryImages, writable: writable === true, fullAccess, signal, onEvent,
-    model, effort, serviceTier, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema });
+    model, effort, serviceTier, skills, mcp, instructions, pipeline, renderSound, refineSound, attachWav, proposeKnowledge, askUser, onSteer, outputSchema, proposalOnly });
 }

@@ -1,8 +1,8 @@
 // Observe approved targets on disk. Git's index, agent events and patches are
 // deliberately not inputs. A missing or incomplete scan is never a zero delta.
-import {closeSync,constants,fstatSync,lstatSync,openSync,opendirSync,readSync,realpathSync} from 'node:fs'
+import {closeSync,constants,fstatSync,fsyncSync,lstatSync,openSync,opendirSync,readSync,realpathSync,writeFileSync} from 'node:fs'
 import {isUtf8} from 'node:buffer'
-import {dirname,isAbsolute,join,relative} from 'node:path'
+import {basename,dirname,isAbsolute,join,relative} from 'node:path'
 import {digest} from './evidence.mjs'
 import {checkTargetPath} from './goals.mjs'
 
@@ -62,6 +62,64 @@ function inspectFile(file,info,budget){
     checkStable(info,fstatSync(fd))
     return data
   }finally{closeSync(fd)}
+}
+
+// Reuse the same path, descriptor and link checks for a restricted correction.
+// A hash alone cannot distinguish a same-content replacement.
+export function inspectSource(project,path){
+  if(!isAbsolute(project)||relative(project,realpathSync.native(project))||!path.startsWith('Assets/'))throw Error('项目或资源路径无效')
+  const file=locate(checkTargetPath(path),project),info=stat(file)
+  if(!info||relative(file,realpathSync.native(file)))throw Error('文件缺失或路径已变化')
+  const bytes=inspectFile(file,info,{bytes:2*1024*1024})
+  if(!bytes.length||bytes.includes(0)||!isUtf8(bytes))throw Error('请核对 UTF-8 源文件及配套文件')
+  const {dev,ino}=lstatSync(file,{bigint:true})
+  if(Number(dev)!==info.dev||Number(ino)!==info.ino)throw Error('文件已变化')
+  return {file,bytes,identity:dev+'-'+ino,hash:digest(bytes)}
+}
+
+// A test may be created beside a known assembly definition, never in a new
+// directory. Recheck the directory itself, including case-only collisions.
+export function testAnchor(project,path,definition,expected){
+  if(!/^Assets\/.+\.cs$/.test(path)||!definition.endsWith('.asmdef')||dirname(path)!==dirname(definition))
+    throw Error('只能在已核实的测试程序集目录中新增用例。')
+  const owner=inspectSource(project,definition)
+  const file=locate(checkTargetPath(path),project),folder=dirname(file)
+  const info=lstatSync(folder,{bigint:true})
+  const anchor={path:definition,hash:owner.hash,identity:owner.identity,folder:info.dev+'-'+info.ino}
+  if(!info.isDirectory()||relative(folder,realpathSync.native(folder))||
+    expected&&Object.keys(anchor).some(k=>anchor[k]!==expected[k]))throw Error('测试目录或程序集定义已变化。')
+  return {file,folder,anchor}
+}
+
+export function testDestination(project,path,definition,expected){
+  const {file,folder,anchor}=testAnchor(project,path,definition,expected)
+  const key=name=>name.normalize('NFC').toLowerCase()
+  const name=key(basename(file)),dir=opendirSync(folder)
+  try{
+    let n=0
+    for(let entry;(entry=dir.readSync());){
+      if(++n>8192)throw Error('测试目录超出核对范围。')
+      const existing=key(entry.name)
+      if(existing===name||existing===name+'.meta')throw Error('测试脚本或 .meta 已有占用，未覆盖文件。')
+    }
+  }finally{dir.closeSync()}
+  return {file,anchor}
+}
+
+export function createTestSource(project,path,anchor,code){
+  const {file}=testDestination(project,path,anchor.path,anchor)
+  let fd
+  try{
+    fd=openSync(file,'wx')
+    const info=fstatSync(fd,{bigint:true})
+    if(!info.isFile()||info.nlink!==1n||relative(file,realpathSync.native(file)))throw Error()
+    writeFileSync(fd,code,'utf8')
+    fsyncSync(fd)
+    const check=inspectSource(project,path)
+    if(check.identity!==info.dev+'-'+info.ino||check.hash!==digest(code))throw Error()
+    return {path,identity:check.identity,hash:check.hash}
+  }catch{throw Error('未能安全创建测试文件，请核对 '+path+' 和配套 .meta。')}
+  finally{if(fd!==undefined)closeSync(fd)}
 }
 
 function scan(t,targets,expectedRoot){

@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {repairFixture} from './quality-fixture.mjs'
+import {DatabaseSync} from 'node:sqlite'
+import {join} from 'node:path'
 import {workspace} from './workspace.mjs'
 import {setImmediate as tick} from 'node:timers/promises'
 
@@ -162,4 +165,71 @@ test('lead recheck and rework honor an explicit memory selection even when proje
   const next=await w.done(await w.send('dispatch.rework',{...a,useMemory:false}))
   assert.equal(next.status,'done')
   assert.equal(next.memories,undefined)
+})
+
+test('repair retains original worker IDs, relationships and evidence while only code enters a new round',async t=>{
+  const w=await repairFixture(t)
+  const source=await w.send('detail',{id:w.id}),previous=row(source,'code'),kept=row(source,'test')
+  function read(){
+    const db=new DatabaseSync(join(w.profile,'studio.sqlite'),{readOnly:true})
+    try{return db.prepare('SELECT t.body task, a.body review FROM tasks t JOIN acceptance a ON t.id=a.task WHERE t.id=?').get(kept.id)}
+    finally{db.close()}
+  }
+  const original=read()
+  const done=await w.until((await w.approve()).runId)
+  assert.equal(done.phase,'awaiting_review')
+  const current=await w.send('detail',{id:done.newTaskId})
+  assert.equal(current.dispatch.previousBatchId,source.id)
+  assert.equal(current.dispatch.edition,2)
+  assert.deepEqual(current.goal,source.goal)
+  assert.equal(row(current,'test').id,kept.id)
+  assert.equal(row(current,'test').action,'keep')
+  assert.deepEqual(row(current,'test').dependsOn,kept.dependsOn)
+  assert.equal(row(current,'test').sourceParent,source.id)
+  assert.equal(row(current,'code').action,'revise')
+  assert.equal(row(current,'code').id,done.writerId)
+  const child=await w.send('detail',{id:done.writerId})
+  assert.equal(child.previousId,previous.id)
+  assert.equal(child.round,2)
+  assert.equal(child.parent,current.id)
+  assert.deepEqual(read(),original)
+  assert.equal((await w.send('detail',{id:kept.id})).assessment.stale,true)
+  assert.equal((await w.preview()).action,'blocked')
+})
+
+test('repair preserves all original criteria including lead-only checks and refuses to drop them after isolation',async t=>{
+  const w=await repairFixture(t,{knowledge:true})
+  assert.equal(w.first.criteria.at(-1).entryId,'required')
+  const {profiles:{lead}}=await w.send('agents',{scope:'project'})
+  await w.send('agent.save',{scope:'project',role:'lead',revision:lead.revision,config:{...lead,access:'isolated'}})
+  const blocked=await w.preview()
+  assert.equal(blocked.repair.ready,false)
+  assert.match(blocked.repair.reason.message,/验收|资料|知识/)
+  await assert.rejects(w.approve(blocked))
+  assert.equal(w.requests.length,0)
+  const current=(await w.send('agents',{scope:'project'})).profiles.lead
+  await w.send('agent.save',{scope:'project',role:'lead',revision:current.revision,config:{...current,access:lead.access}})
+  const done=await w.until((await w.approve()).runId)
+  assert.equal(done.phase,'awaiting_review',JSON.stringify(done.reason))
+  const review=await w.send('acceptance.get',{id:done.newTaskId})
+  assert.deepEqual(review.criteria,w.first.criteria)
+  assert.deepEqual(review.knowledge,w.first.knowledge)
+  assert.doesNotMatch(w.requests[0].prompt,/复查开关顺序|主控专用验收资料/)
+})
+
+test('ordinary rework of a legacy team delivery remains available with both automatic paths disabled',async t=>{
+  const w=await fixture(t)
+  const original=await w.send('acceptance.get',{id:w.original.id})
+  for(const [revision,feature] of ['retest','repair'].entries())
+    await w.send('correction.configure',{feature,enabled:false,revision})
+  w.restart()
+  const prior=await w.send('acceptance.get',{id:w.original.id})
+  assert.equal(prior.correction,undefined)
+  assert.deepEqual(prior.criteria,original.criteria)
+  const next=await w.redo(w.original)
+  assert.equal(next.status,'done',next.error)
+  assert.equal(next.dispatch.previousBatchId,w.original.id)
+  assert.equal(row(next,'art').id,row(w.original,'art').id)
+  assert.equal((await w.send('acceptance.get',{id:next.id})).correction,undefined)
+  assert.equal((await w.send('acceptance.report',{id:w.original.id})).markdown.includes('定向纠错'),false)
 })

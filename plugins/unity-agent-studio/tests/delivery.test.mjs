@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {repairFixture} from './quality-fixture.mjs'
 import {DatabaseSync} from 'node:sqlite'
 import {join} from 'node:path'
 import {writeFileSync} from 'node:fs'
@@ -303,4 +304,26 @@ test('review export separates provenance from the selected delivery without rewr
   assert.equal((await w.read()).verdict,'accepted')
   assert.equal((await w.read()).version,approved.version)
   assert.deepEqual(w.calls,[])
+})
+
+test('repair carries the selected art unchanged and a selection edit invalidates the new evidence even after restoring the same picks',async t=>{
+  const w=await repairFixture(t,{art:true})
+  const original=await w.get()
+  assert.deepEqual(original.selection.picks.map(p=>p.role),['art','code'])
+  const done=await w.until((await w.approve()).runId)
+  assert.equal(done.phase,'awaiting_review',JSON.stringify(done.reason))
+  const id=done.newTaskId
+  const review=await w.send('acceptance.get',{id})
+  assert.equal(review.selection.from,w.id)
+  assert.deepEqual(review.selection.picks,[original.selection.picks[0]])
+  assert.ok(review.delivery.confirmed&&review.assessment.eligible)
+  assert.doesNotMatch(w.requests[0].prompt,/私有图标预览/)
+  const edit=(version,items)=>w.send('acceptance.select',{id,version,keys:keys(items),confirmed:true})
+  const edited=await edit(review.version,review.delivery.suggested)
+  assert.equal(edited.assessment.eligible,false)
+  const restored=await edit(edited.version,review.selection.picks)
+  assert.equal(restored.selection.hash,review.selection.hash)
+  assert.notEqual(restored.assessment.fingerprint,review.assessment.fingerprint)
+  assert.equal(restored.assessment.correction.status,'unverified')
+  assert.equal(restored.assessment.eligible,false)
 })

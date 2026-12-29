@@ -50,6 +50,10 @@ function fakeProject(t, opts) {
     if (exe !== 'git') return cb(new Error('CLI offline'));
     calls.push({ exe, args, options });
     if (opts.error) cb(new Error('Git error'), '', opts.error);
+    else if (args.includes('check-ignore')) cb(opts.ignore===0?null:{code:opts.ignore??1}, '', '');
+    else if (args.includes('ls-files')) cb(null, opts.index ?? '', '');
+    else if (args.includes('--show-toplevel')) cb(null, root+'\n', '');
+    else if (args.includes('--verify')) cb(null, '7'.repeat(40)+'\n', '');
     else cb(null, args.includes('status') ? opts.status ?? '' : (opts.branch ?? 'feat/test') + '\n', '');
   });
   return calls;
@@ -272,3 +276,44 @@ test('macOS invokes the CLI with the canonical project even when an Editor repor
     await fs.chmod(executable,0o600);
     assert.match((await probeUnity(real)).detail,/未找到本机 Unity CLI/);
   });
+
+test('repair inspection enumerates all untracked paths and positively verifies each literal source in the same Git index',async t=>{
+  const tracked=['Assets/一 个[0].cs','Assets/一 个[0].cs.meta','Assets/Tests/Gate.cs','Assets/Tests/Gate.cs.meta']
+  const index=tracked.map(name=>'H '+name+'\0').join('')
+  const opts={index,status:'?? Assets/New/File.cs\n?? Assets/New/File.cs.meta\n'}
+  const calls=fakeProject(t,opts)
+  const inspect=async()=>(await inspectProject(root,{offline:true,tracked})).git
+  const first=await inspect()
+  assert.deepEqual(first.files,['?? Assets/New/File.cs','?? Assets/New/File.cs.meta'])
+  assert.equal(first.root,root)
+  assert.ok(first.tracked)
+  assert.ok(!first.writable)
+  assert.ok(calls.find(c=>c.args.includes('status')).args.includes('--untracked-files=all'))
+  const lookup=calls.find(c=>c.args.includes('ls-files')).args
+  assert.ok(lookup.includes('--literal-pathspecs'))
+  assert.deepEqual(lookup.slice(lookup.indexOf('--')+1),tracked)
+  opts.status=' M '+tracked[0]+'\n'
+  assert.deepEqual((await inspect()).files,[' M '+tracked[0]])
+  for(const value of ['',index.slice(index.indexOf('\0')+1),index.replace(/^H/,'h'),index.replace(/^H/,'S'),index+'H Assets/New.cs\0']){
+    opts.index=value
+    assert.equal((await inspect()).tracked,false)
+  }
+  assert.ok(calls.every(c=>!c.args.some(a=>['add','commit','checkout','switch','restore','clean','stash'].includes(a))))
+})
+
+test('new test files must both be absent from the index and visible to Git before writing',async t=>{
+  const tracked=['Assets/Gate.cs'],creatable=['Assets/Test Cases/GateTests.cs','Assets/Test Cases/GateTests.cs.meta']
+  const opts={index:'H '+tracked[0]+'\0'}
+  const calls=fakeProject(t,opts)
+  const inspect=async()=>(await inspectProject(root,{offline:true,tracked,creatable})).git
+  assert.equal((await inspect()).creatable,true)
+  assert.deepEqual(calls.find(c=>c.args.includes('check-ignore')).args.slice(-2),creatable)
+  assert.deepEqual(calls.find(c=>c.args.includes('ls-files')).args.slice(-3),[...tracked,...creatable])
+  for(const ignore of [0,128,'ENOENT']){
+    opts.ignore=ignore
+    assert.equal((await inspect()).creatable,false)
+  }
+  opts.ignore=1
+  opts.index+='S '+creatable[1]+'\0'
+  assert.equal((await inspect()).creatable,false)
+})

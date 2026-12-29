@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {repairFixture} from './quality-fixture.mjs'
 import {execFileSync} from 'node:child_process'
 import {DatabaseSync} from 'node:sqlite'
 import {mkdirSync,writeFileSync,rmSync} from 'node:fs'
@@ -262,4 +263,43 @@ test('a source-like directory is rejected while the plan is still editable',asyn
     goal:{...goal,targets:[{role:'code',action:'modify',path:dir}]}}).then(w.done),/程序.*普通写入/)
   assert.equal((await w.send('detail',{id:root.id})).status,'review')
   assert.equal(w.calls.length,1)
+})
+
+test('repair acceptance needs the original assertion and the exact unchanged test plus mates, even after an accepted review',async t=>{
+  for(const name of ['Assets/Tests/Entry.cs','Assets/Tests/Entry.cs.meta','Assets/Game/Tea.cs.meta','Assets/Game/Tea.cs']){
+    const w=await repairFixture(t)
+    const done=await w.until((await w.approve()).runId)
+    const id=done.newTaskId,read=()=>w.send('acceptance.get',{id})
+    const record=await read()
+    const accept=version=>w.send('acceptance.review',{id,version,decision:'accept',
+      items:record.criteria.map(()=>({status:'pass',evidence:'逐项核对完毕'}))})
+    assert.equal((await accept(record.version)).verdict,'accepted')
+    writeFileSync(join(w.path,name),w.read(name)+' ')
+    const stale=await read()
+    assert.equal(stale.verdict,'stale',name)
+    assert.equal(stale.assessment.eligible,false)
+    assert.equal(stale.assessment.accepted,false)
+    if(name.includes('/Tests/')){
+      assert.equal(stale.assessment.tests.status,'passed')
+      assert.equal(stale.assessment.correction.status,'unverified')
+    }
+    await assert.rejects(accept(stale.version),/复验|纠错|开发验收/)
+  }
+})
+test('repair cannot be certified by a new summary after the trusted probe or final reports are lost',async t=>{
+  const w=await repairFixture(t)
+  const done=await w.until((await w.approve()).runId),id=done.newTaskId
+  const original=await w.send('detail',{id})
+  const db=new DatabaseSync(join(w.profile,'studio.sqlite'))
+  try{db.prepare("UPDATE correction_runs SET body=json_remove(body,'$.probe') WHERE runId=?").run(done.runId)}
+  finally{db.close()}
+  const record=await w.send('acceptance.get',{id})
+  assert.equal(record.assessment.tests.status,'passed')
+  assert.equal(record.assessment.eligible,false)
+  const live=await w.send('state')
+  const next=await w.done(await w.send('dispatch.resummarize',{id,version:original.dispatch.version,
+    revision:live.agents.lead.revision,contextToken:live.context.token,confirmed:true}))
+  const result=await w.send('acceptance.get',{id:next.id})
+  assert.equal(result.assessment.correction.status,'unverified')
+  assert.equal(result.assessment.eligible,false)
 })

@@ -34,6 +34,72 @@ export function TestRuns({tests}){
   </div>
 }
 
+const runLabels={approved:'已确认',verifying:'正在补测',awaiting_review:'补测完成',failed:'测试失败',unverified:'验证未完成',
+  blocked:'补测受阻',interrupted:'补测中断',cancelled:'已停止补测'}
+
+const repairLabels={approved:'已确认',reproducing:'正在复现原版',preparing:'正在准备新版',proposing:'程序正在提出修改建议',
+  designing_test:'测试成员正在起草用例',writing_test:'正在新增测试',importing_test:'等待测试编译和配套文件',
+  writing:'正在写入批准的脚本',summarizing:'正在核对实施记录',importing:'等待 Unity 编译与重载',verifying:'正在复测新版',
+  not_reproduced:'未复现',awaiting_review:'新版复测通过',failed:'复测失败',unverified:'验证未完成',blocked:'纠错受阻',
+  interrupted:'纠错中断',cancelled:'已停止纠错'}
+
+export function RetestProgress({run,record,stopping,cancel,task,go}){
+  const {active,completed,tests,current,phase,reason}=run
+  const repair=run.kind==='repair',original=repair&&task.id===run.id
+  const partial=repair&&!run.fingerprint
+  const labels=repair?repairLabels:runLabels
+  const last=record.assessment.tests.runs.findLast(f=>f.valid&&!f.detached)?.editor
+  const history=!active&&phase==='awaiting_review'&&(original||record.version!==run.reviewVersion||!record.assessment.eligible)
+  return <section className="qc-panel ev-progress" aria-label={repair?'定向纠错进度':'补测进度'}>
+    <div className="qc-head">
+      <strong role="status">{active?<LoaderCircle className="ev-spin"/>:<FlaskConical/>}
+        {history?(repair?'上次纠错':'上次补测'):labels[phase]} · {repair?'新版报告':'已附报告'} {completed.length} / {tests.length}</strong>
+      {active&&<button type="button" disabled={stopping} onClick={cancel}><Square/>{stopping?'正在停止…':repair?'停止纠错':'停止补测'}</button>}
+      {original&&!active&&run.newTaskId&&!partial&&go&&<button type="button" onClick={()=>go('lead',run.newTaskId,false,'tab3')}>查看新版验收</button>}
+      {partial&&!active&&run.writerId&&(run.change||run.planned||run.testFiles?.length>0||run.observation?.test==='matches')&&go&&
+        <button type="button" onClick={()=>go('code',run.writerId,false,'tab1')}>查看程序差异</button>}
+    </div>
+    {repair&&<div className="ev-origin">
+      {run.addition&&<>
+        <div>{run.testFiles?.length?'已新增测试':run.testPlan?'测试写入待核实':'拟新增测试'} · {run.target.testPath}</div>
+        <small>{run.testFiles?.length===2?'已核实':active?'等待 Unity 生成':run.testPlan?'待核实':'未创建'} · {run.target.testPath}.meta</small>
+        <small>{run.addition.design.inputs.map(n=>run.addition.design.method+'('+n+')').join(' → ')}</small>
+      </>}
+      <div>{run.probe?.status==='reproduced'?'原版已复现':phase==='not_reproduced'?'原版已通过':run.probe?'原版结果待核实':'原版核对'} · {run.target.fullName}</div>
+      <small>{!run.addition&&run.target.testPath+' · '}第 {run.target.line} 行 · 预期 {run.target.expected}
+        {run.actual!==undefined&&' · 实际 '+run.actual}</small>
+      {(run.probe?.editorRunId||phase==='reproducing'&&run.editorRunId)&&<small>原版运行编号 {run.probe?.editorRunId||run.editorRunId}</small>}
+      <div>{run.change?'已修改':run.planned?'请核实写入结果':run.addition?'尚未修改玩法':'限定脚本'} · {run.script}</div>
+      {run.observation&&<small className="warning">{run.observation.message}</small>}
+    </div>}
+    <ol>{tests.map(({mode,filter},index)=>{
+      const step=completed[index],summary=step?.summary,here=current&&index===completed.length&&(!repair||run.fingerprint)
+      const failures=step&&record.files.find(f=>f.id===step.proofRef)?.editor?.failures
+      const status=step?summary.passedAll?'通过':summary.failed?'失败':'未通过':here?active?'进行中':'未取回':active?'待运行':'未运行'
+      return <li key={index} className={here?'ev-current':''}>
+        <span className={summary?summary.passedAll?'good':'warning':''}>{status}</span>
+        <div>{modeLabels[mode]} · {filter||'全部用例'}
+          {step&&<small>通过 {summary.passed} / {summary.total} · 失败 {summary.failed} · 跳过 {summary.skipped} · 不确定 {summary.inconclusive}</small>}
+          {failures?.length>0&&<small className="warning">未通过用例 · {failures.map(f=>f.name).join('、')}</small>}
+          {here&&run.editorRunId&&<small>Unity 运行编号 {run.editorRunId}</small>}
+        </div>
+      </li>
+    })}</ol>
+    {active&&<small>停止后将保留已有{repair?'差异和':''}报告。Unity 中已启动的测试可能继续运行。</small>}
+    {reason&&<p className={phase==='awaiting_review'?'':'warning'} role="status">
+      {history?(original?'原版记录已保留，请到新版核对最新结论。':'验收依据或结论已更新，请以当前记录为准。'):reason.message}</p>}
+    {!active&&run.mayBeRunning&&(repair||reason?.code!=='user_cancelled')&&<small>Unity 测试可能仍在运行，请在 Test Runner 核实。</small>}
+    {last&&<small>最近有效证据 · {modeLabels[last.mode]} · {last.filter||'全部用例'}<br/>Unity 运行编号 {last.runId}</small>}
+    <details><summary>{repair?'纠错':'补测'}轮次 {run.runId}</summary>
+      {run.change&&<><small>修改前 · {run.change.beforeHash}</small><small>修改后 · {run.change.afterHash}</small></>}
+      {repair&&run.stoppedAt&&<small>停止时 · {labels[run.stoppedAt]}</small>}
+      {run.testFiles?.map(f=><small key={f.path}>{f.path} · {f.hash}</small>)}
+      {run.writerId&&!partial&&go&&<button className="link" type="button" onClick={()=>go('code',run.writerId,false,'tab1')}>查看程序差异</button>}
+      {completed.map((s,i)=><small key={s.proofRef}>第 {i+1} 份 · Unity {s.editorRunId} · 附件 {s.proofRef}</small>)}
+    </details>
+  </section>
+}
+
 export function EditorVerification({task,record,disabled,share,flushDraft,refresh,unity}){
   const [mode,choose]=useState('capture'),[filter,edit]=useState(''),[job,setJob]=useState('')
   const [note,show]=useState(''),[error,fail]=useState(''),[starting,start]=useState(false)
@@ -60,7 +126,8 @@ export function EditorVerification({task,record,disabled,share,flushDraft,refres
         if(r.status==='running'){timer=setTimeout(check,650);return}
         setJob('')
         if(r.status==='done'){
-          show(r.proof.passed===false?'测试未全部通过，已保存失败证据。':'已添加 Unity 验证证据，等待你核对。')
+          show(r.proof.candidate?'已定位失败断言，请在只读诊断中检查环境与证据。':
+            r.proof.passed===false?'测试未全部通过，已保存失败证据。':'已添加 Unity 验证证据，等待你核对。')
           await reload.current()
         }else fail(r.error||'编辑器验证未完成')
       }catch(e){if(live){setJob('');fail(e.message)}}

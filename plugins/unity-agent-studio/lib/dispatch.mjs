@@ -145,7 +145,7 @@ export function summarizeDispatch(root,result,recheck){
       if(item.decision==='pass')item.decision='insufficient'
       item.evidence=item.outcome+'。主控原意见仅供参考 · '+item.evidence
     }
-    if(recheck&&!recheck.eligible&&item.decision==='pass'){
+    if(recheck&&!recheck.eligible&&!recheck.onlyTestGaps&&item.decision==='pass'){
       item.decision='insufficient'
       item.evidence=recheck.outcome+'。主控原意见仅供参考 · '+item.evidence
     }

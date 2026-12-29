@@ -1,10 +1,12 @@
+import {randomInt} from 'node:crypto'
+
 // The inbox is a view of the current project's records. Never persist a
 // second task status or return model output / attachments with a list row.
 const kinds=['reply','plan','review']
 const defaults=['code','art','audio']
 const pageSize=6
 
-export function createDesk(db,detail,currentVerification){
+export function createDesk(db,detail,currentVerification,locked=()=>false){
   db.exec('CREATE TABLE IF NOT EXISTS task_visits(project TEXT PRIMARY KEY,task TEXT NOT NULL,tab INTEGER NOT NULL)')
   const remember=db.prepare('INSERT OR REPLACE INTO task_visits VALUES(?,?,?)')
   const last=db.prepare(`SELECT t.id,v.tab,json_extract(t.body,'$.role') role,
@@ -28,7 +30,9 @@ export function createDesk(db,detail,currentVerification){
   const read=db.prepare("SELECT value FROM prefs WHERE key='desk.pins:' || ?")
   const write=db.prepare("INSERT OR REPLACE INTO prefs VALUES ('desk.pins:' || ?,?)")
   const version=db.prepare('PRAGMA data_version')
-  let cache,revision=0
+  // A browser can retain explicit IDs and a revision across a service
+  // restart. Do not let that snapshot match the first rebuilt index.
+  let cache,revision=randomInt(2**47)
   function changed(t){
     if(!cache||cache.path!==t.path)return
     // Ordinary streaming log updates cannot change what needs attention.
@@ -63,7 +67,7 @@ export function createDesk(db,detail,currentVerification){
       .sort((a,b)=>b.created-a.created).map(({id,status,verdict})=>({id,status,verdict:verdict||'pending'}))
     const groups={reply,plan,review:review.map(t=>t.id)}
     const counts=Object.fromEntries(kinds.map(k=>[k,groups[k].length]))
-    const selectable=review.filter(t=>t.id!==verifying)
+    const selectable=review.filter(t=>t.id!==verifying&&!locked(path,t.id))
     cache={path,external,verifying,revision:++revision,groups,selectable,counts,rework,reviewDraft,batches,waiting:new Set([...reply,...plan])}
     return cache
   }
@@ -103,7 +107,7 @@ export function createDesk(db,detail,currentVerification){
       for(const id of group.slice(start,start+pageSize-items.length)){
         const t=detail(id)
         const pair=category==='review'&&audioPair(t)
-        items.push({id,kind:category,...(pair&&{pair}),...(id===verifying&&{verifying:true}),role:t.role,created:t.created,prompt:t.prompt.slice(0,140),
+        items.push({id,kind:category,...(pair&&{pair}),...((id===verifying||locked(path,id))&&{verifying:true}),role:t.role,created:t.created,prompt:t.prompt.slice(0,140),
           ...(category==='review'&&{status:t.status,verdict:t.verdict||'pending'}),
           ...(t.dispatch?.approvedAt&&{edition:t.dispatch.edition||1}),
           ...(rework.has(id)&&{rework:true,updated:rework.get(id)}),...(reviewDraft.has(id)&&{reviewDraft:true}),

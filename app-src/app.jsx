@@ -91,6 +91,8 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,la
  {t.profile&&<div className="am-snapshot">配置 v{t.profile.revision} · {t.profile.model||'默认模型'}{t.profile.effort?' / '+t.profile.effort:''}
  {t.profile.serviceTier!==undefined&&' · 速度 '+speedLabel(t.profile.serviceTier,t.profile)} · {t.profile.skills.length} Skills · {t.profile.pipeline&&'Unity CLI · '}{t.profile.mcp.length} MCP · {t.fullAccess?'完全权限':t.writable?'已授权写入':accessNames[t.profile.access]}</div>}
  <OutcomeLine task={t}/>
+ {t.correctionSource&&!sim&&<button className="link" onClick={()=>go('lead',t.correctionSource.id,false,'tab3')}>
+   查看原版纠错记录<ArrowUpRight/></button>}
  <MemoryTrace task={t} go={go}/>
  {t.question&&<button className="link chat-jump" onClick={()=>{const el=document.getElementById('chat-reply');el?.scrollIntoView({block:'nearest'});el?.querySelector('textarea')?.focus()}}>回答问题<ArrowUpRight size={15}/></button>}
  <FileWarnings task={t} roles={roles}/>
@@ -118,9 +120,18 @@ function Details({t,tab,setTab,stop,go,all,sim,data,Sheet,changed,retry,quote,la
    </div></div>)}</div>:content?<pre>{tab===1?content.split('\n').map((s,i)=><div key={i} className={s.startsWith('+')?'add':s.startsWith('-')?'del':''}>{s||' '}</div>):content}</pre>:tab===1&&disk?null:<div className="empty">{tab===1?<><FileCode2/>这项任务暂无文件差异</>:<><Terminal/>{busy(t)?'执行结束后在这里查看结果':'没有返回执行结果'}</>}</div>}
  </section></>
 }
-function Project({data,close,update}){
+function Project({data,close,update,updateSettings}){
  const [path,setPath]=use(data.path),[wait,setWait]=use(false),[error,fail]=use(''),[items,setItems]=use([])
- const p=data.project
+ const [saving,setSaving]=use(false),[saved,markSaved]=use(null)
+ const p=data.project,settings=saving?{...data.correctionSettings,...saving}:data.correctionSettings
+ async function configure(feature,enabled){
+  setSaving({[feature]:enabled});fail('');markSaved(null)
+  try{
+   const next=await rpc('correction.configure',{path:data.path,feature,enabled,revision:settings.revision})
+   updateSettings(data.path,next)
+   markSaved(next.revision)
+  }catch(e){fail(e.message)}finally{setSaving(false)}
+ }
  async function change(next){
   setWait(true);fail('')
   try{update(await rpc('project',{path:next,from:data.path}));close()}catch(e){fail(e.message)}finally{setWait(false)}
@@ -135,7 +146,17 @@ function Project({data,close,update}){
  {items.map(i=><button className="link path" key={i} onClick={()=>setPath(i)}>{i}</button>)}
  <p>选择包含 Assets 和 ProjectSettings 的目录。Unity CLI 按完整路径匹配编辑器，不会自动打开项目或切换分支。</p>
  {p&&<div className="health"><strong>{projectName(p)} · Unity {p.version}</strong><div><GitBranch/>{p.git.branch||'无分支'}<span>{p.forceText?'Force Text':'未确认 Force Text'}</span></div><p>{p.git.reason||'当前分支干净，已通过项目写入检查。普通写入需逐次确认。'}</p></div>}
- {error&&<p className="warning">{error}</p>}
+ {data.path&&settings&&<fieldset className="qc-settings" disabled={wait||!!saving}>
+   <legend>当前项目的质量控制</legend>
+   <div role="status"><span>{saving?'正在保存…':saved===settings.revision?'已保存':''}</span></div>
+   <small title={data.path}>{shortName(data.path)} · 每轮仍需确认一次</small>
+   <div className="qc-options">
+     <label><input type="checkbox" checked={settings.retest} onChange={e=>configure('retest',e.target.checked)}/>自动补测</label>
+     <label><input type="checkbox" checked={settings.repair} onChange={e=>configure('repair',e.target.checked)}/>自动纠错（含补写测试）</label>
+   </div>
+   <small>关闭会停止对应轮次，保留已写文件和历史证据。手动验证仍可用。Unity 中已启动的测试可能继续运行。</small>
+ </fieldset>}
+ {error&&<p role="alert" className="warning">{error}</p>}
  <div className="right">{data.path&&<button disabled={wait} onClick={()=>change('')}>断开项目</button>}<button className="primary" disabled={!path.trim()||wait} onClick={()=>change(path)}>{wait?'检测中…':'连接项目'}</button></div></Sheet>
 }
 
@@ -632,7 +653,9 @@ function App(){
  {modal==='setup'&&<TaskSetup prompt={draft} data={data} role={role} planning={planning} following={!!followId} team={team} includeAudio={includeAudio} options={runOptions}
   close={()=>show('')} Sheet={Sheet} apply={value=>{if(value.visual)allow(false);setOptions({...value,goal:runOptions.goal});show('')}}/>}
  {modal==='sound'&&<Sheet title="新建音效" onClose={()=>show('')}><SoundLab path={currentPath} go={go}/></Sheet>}
- {modal==='project'&&<Project data={data} close={()=>show('')} update={setProject}/>}
+ {modal==='project'&&<Project key={currentPath} data={data} close={()=>show('')} update={setProject}
+   updateSettings={(path,correctionSettings)=>setLive(old=>old?.path===path&&old.correctionSettings.revision<=correctionSettings.revision?
+    {...old,correctionSettings}:old)}/>}
  {modal==='confirm'&&<Sheet title={runOptions.visual?'确认发送截图':team?'启动团队协作':'允许本次任务写入项目'} onClose={()=>show('')}>
   {runOptions.visual?<div className="wf-visual">
     <img className="wf-approval" src={'data:'+runOptions.visual.mime+';base64,'+runOptions.visual.base64} alt="确认发送的截图"/>

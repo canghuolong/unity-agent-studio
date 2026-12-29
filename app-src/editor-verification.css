@@ -12,5 +12,32 @@
 .ev-proof{display:flex;align-items:center;flex-wrap:wrap;gap:3px 14px;flex-basis:100%;min-width:0;overflow-wrap:anywhere}
 .ev-proof .link{padding:3px;font-size:12px}
 .ev-spin{animation:ev-turn 1s linear infinite}
+.qc-panel .qc-inputs{padding:0;border:0;min-width:0}
+.qc-confirm{border-top:1px solid var(--line);padding-top:10px}
+.qc-confirm .qc-head{margin-top:8px}
+.qc-confirm .qc-head button{background:var(--btn);color:white}
+.qc-confirm .qc-head button svg{color:inherit}
+.qc-confirm .qc-read{display:block}
+.qc-contract{padding:10px 12px;border-left:3px solid var(--purple);background:var(--card)}
+.qc-contract code{display:block;margin-bottom:6px}
+.qc-contract small{display:block;margin-top:3px}
+.ev-progress .ev-origin{border-left:3px solid var(--purple);padding-left:10px}
+.ev-progress .ev-origin small{display:block}
+.ev-progress,.qc-confirm{overflow-wrap:anywhere}
+.ev-progress ol{list-style:none;margin:0;padding:0}
+.ev-progress li{display:flex;gap:12px;align-items:baseline;border-top:1px solid var(--line);padding:7px 0}
+.ev-progress li>span{flex:0 0 3.5em;font-size:12px}
+.ev-progress li>div{min-width:0}
+.ev-progress .ev-current{color:var(--purple);font-weight:600}
+.ev-progress summary{cursor:pointer;font-size:12px}
+.ev-progress details small{display:block}
 @keyframes ev-turn{to{transform:rotate(360deg)}}
 @media(max-width:520px){.ev-controls>*{width:100%;flex-basis:100%}.ev-panel summary>small{width:100%;order:5}}
+
+.qc-settings{position:relative;min-width:0;padding:10px 14px 13px;border:1px solid var(--line);border-radius:10px;margin:14px 0}
+.qc-settings legend{font-size:13px;font-weight:650;padding:0 5px;margin-left:-5px}
+.qc-settings [role=status]{position:absolute;right:12px;top:-11px;font-size:12px;color:var(--purple);background:var(--card)}
+.qc-settings small{display:block;color:var(--dim);line-height:1.6;overflow-wrap:anywhere}
+.qc-options{display:flex;gap:0 22px;flex-wrap:wrap;margin:5px 0}
+.qc-options label{display:flex;align-items:center;gap:7px;min-height:34px;font-size:13px;cursor:pointer}
+.qc-options input{accent-color:var(--btn);width:16px;height:16px;margin:0;cursor:pointer}

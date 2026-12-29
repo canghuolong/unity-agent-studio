@@ -8,13 +8,15 @@ import {DraftStatus,openDraft,useDraft} from './drafts'
 import {EditorVerification,EditorEvidence,TestRuns} from './editor-verification'
 import {nameOf} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
 import {actionLabels} from './goal'
+import {Correction,useRetest} from './correction'
 
 export const verdictNames={pending:'待验收',skipped:'无需验收',accepted:'验收通过',insufficient:'证据不足',changes:'需修改',stale:'需复验'}
 const decisions={pass:'通过',fail:'未通过',insufficient:'证据不足'}
 const needsReason=status=>status==='fail'||status==='insufficient'
 const evidenceHints={pass:'验收依据（选填）',fail:'请说明未通过的原因（必填）',insufficient:'请说明缺少哪些证据（必填）'}
 
-export function OutcomeLine({task}){
+export function OutcomeLine({task,verifying=task?.verifying}){
+  if(verifying)return <small className="rv-outcome">质量检查中，暂不可选择</small>
   if(!task?.outcome)return null
   // Interrupted runs have no acceptance tab, but may already have changed files.
   if(task.assessment&&['failed','stopped'].includes(task.status))
@@ -45,7 +47,7 @@ export function FileChanges({changes}){
   </details>
 }
 
-function DevelopmentReview({assessment}){
+function DevelopmentReview({assessment,children}){
   const {goal,outcome,gaps,next,changes,tests,fingerprint,eligible}=assessment
   return <section className="rv-assessment" aria-label="开发验收">
     <h3 className={eligible?'':'warning'}>{outcome}</h3>
@@ -57,6 +59,7 @@ function DevelopmentReview({assessment}){
       <ul>{gaps.map((gap,i)=><li key={i}>{gap}</li>)}</ul>
     </div>}
     {next&&<div><strong>下一步</strong>　{next}</div>}
+    {children}
   </section>
 }
 const limit=170*1024
@@ -185,7 +188,8 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
   const progress=useDraft(editor),draft=progress.value
   const edit=(value,options)=>editor.write(value,{basis:String(value.version),...options})
   const [record,put]=useState(null),[working,lock]=useState(false),[share,allowShare]=useState(false)
-  const busy=working||progress.clearing
+  const retest=useRetest(task,record?.correction,editor.flush,receiveRetest)
+  const busy=working||progress.clearing||retest.busy
   const [error,fail]=useState(''),[notice,report]=useState('')
   const [mediaRevision,refreshMedia]=useState(0)
   const [shortcut,consume]=useState(launch)
@@ -223,6 +227,17 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
     if(!visible&&task.assessment)observe(task.verdict)
     else if(record)observe(record.verdict)
   },[record?.verdict,visible,task.verdict])
+  async function receiveRetest(run){
+    // Fetch evidence only when it advances or the run ends. Preserve any
+    // handwritten draft on its original basis until the user rechecks it.
+    const latest=!run.active||run.reviewVersion>record.version?await call('get'):null
+    put(prev=>{
+      const old=prev.correction,next=latest?.correction||run
+      if(old&&(old.runId===next.runId?old.seq>=next.seq:old.createdAt>next.createdAt))return prev
+      return latest||{...prev,correction:run}
+    })
+    if(latest&&!latest.correction?.active)changed(latest.verdict)
+  }
   async function run(action,payload={}){
     if(busy)return
     lock(true);fail('');report('')
@@ -259,7 +274,7 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
       const row=task.dispatch.tasks[i],old=items[i]
       if(!row||old?.status||old?.evidence)return old||{status:'',evidence:''}
       const check=record.delivery?.confirmed&&record.delivery.checks.find(c=>c.role===row.role)
-      if(row.decision==='pass'&&blocked)return {status:'insufficient',evidence:record.assessment.outcome}
+      if(row.decision==='pass'&&blocked&&!record.assessment.onlyTestGaps)return {status:'insufficient',evidence:record.assessment.outcome}
       if(row.decision==='pass'&&check&&check.status!=='current')return {status:'insufficient',evidence:check.label+' · '+check.reason}
       return {status:row.decision,evidence:row.evidence}
     })
@@ -289,7 +304,10 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
         <button className="link" disabled={busy} onClick={()=>run('report')}><Download/>导出报告</button>
       </div>
     </div>
-    {record.assessment&&<DevelopmentReview assessment={record.assessment}/>}
+    {record.assessment&&<DevelopmentReview assessment={record.assessment}>
+      {visible&&task.path&&task.status==='done'&&<Correction key={task.id} task={task} record={record} retest={retest} go={go}
+        settingsRevision={data?.correctionSettings?.revision} disabled={busy||conflict}/>}
+    </DevelopmentReview>}
     {!!record.dispatchIssues?.length&&<div className="notice warning" role="alert"><TriangleAlert/><span>以下派发任务需处理，暂时无法确认通过。{record.dispatchIssues.join(' / ')}</span></div>}
     {record.stale.length>0&&<div role="alert" className="notice warning"><TriangleAlert/>任务依据已改变，需重新执行后复验 · {record.stale.join('，')}</div>}
     {visible&&(data&&task.dispatch?.phase==='complete'
@@ -322,11 +340,12 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
     </div>)}
     {failedTests&&<p className="warning">存在未全部通过的测试，暂不能验收通过。</p>}
     <h3 className="wf-subtitle">逐项核对 <small>通过时依据选填，未通过或证据不足时须填写原因</small></h3>
-    {conflict&&<p className="warning">验收记录已变更，请点击重新核对后复查草稿。</p>}
+    {conflict&&!retest.busy&&<p className="warning">验收记录已变更，请点击重新核对后复查草稿。</p>}
     <DraftStatus editor={editor} state={progress} disabled={busy}
       discard={async()=>{await editor.discard();fail('');report('')}}/>
     {task.dispatch?.phase==='complete'&&<div className="dp-suggestions">
-      <small>主控建议只填入空白项。{blocked?'开发验收仍有缺口，通过建议会标为证据不足。':'不会覆盖已填写的结论或证据。'}</small>
+      <small>主控建议只填入空白项。{record.assessment?.onlyTestGaps?'保留成员建议，整组验收仍需补齐实测报告。':
+        blocked?'开发验收仍有缺口，通过建议会标为证据不足。':'不会覆盖已填写的结论或证据。'}</small>
       <button className="link" disabled={busy||conflict} onClick={useSuggestions}>带入主控建议</button>
     </div>}
     <fieldset disabled={busy||conflict}>

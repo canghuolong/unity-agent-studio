@@ -150,7 +150,7 @@ export async function readPipeline(projectPath, signal) {
   return result;
 }
 
-async function inspectGit(cwd, forceText) {
+async function inspectGit(cwd, forceText, withBaseline, tracked, creatable) {
   // Do not inherit a different repository from a calling Git hook or IDE.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
   Object.assign(env, { LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' });
@@ -158,10 +158,15 @@ async function inspectGit(cwd, forceText) {
     // Use -C rather than launching in the project, where Windows might find a local git.exe.
     childProcess.execFile('git', ['--no-pager', '-C', cwd, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args],
       { cwd: path.dirname(process.execPath), env, windowsHide: true, timeout: 5500, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8' },
-      (err, out, stderr) => resolve({ ok: !err, out: err ? '' : out, notRepo: /not a git repository/i.test(stderr) }));
+      (err, out, stderr) => resolve({ ok: !err, code:err?.code, out: err ? '' : out, notRepo: /not a git repository/i.test(stderr) }));
   });
-  const status = await run(['status', '--short', '--no-branch', '--untracked-files=normal', '--ignore-submodules=none']);
-  const head = await run(['branch', '--show-current']);
+  const [status,head,commit,index,root,ignored] = await Promise.all([
+    run(['status', '--short', '--no-branch', withBaseline?'--untracked-files=all':'--untracked-files=normal', '--ignore-submodules=none']),
+    run(['branch', '--show-current']), withBaseline && run(['rev-parse','--verify','HEAD']),
+    tracked && run(['--literal-pathspecs','ls-files',...(creatable?[]:['--error-unmatch']),'-v','-z','--',...tracked,...(creatable||[])]),
+    tracked && run(['rev-parse','--show-toplevel']),
+    creatable && run(['check-ignore','--no-index','--',...creatable])
+  ]);
   const branch = head.out.trim();
   const files = status.out.split(/\r?\n/).filter(Boolean);
   const repo = status.ok || head.ok;
@@ -177,7 +182,13 @@ async function inspectGit(cwd, forceText) {
   }
   if (!forceText) warnings.push('未确认 Unity 资源序列化为 Force Text');
   const reason = warnings.join('。');
-  return { repo, branch, dirty, files, writable: !reason, reason };
+  // "H" is a normal tracked file. Ignore rules, unresolved merges, sparse
+  // checkouts and assume-unchanged entries cannot establish write authority.
+  const verified=tracked&&index.ok&&root.ok&&status.ok&&head.ok&&commit.ok&&
+    JSON.stringify(index.out.split('\0').filter(Boolean).sort())===JSON.stringify(tracked.map(p=>'H '+p).sort());
+  return { repo, branch, dirty, files, writable: !reason, reason, ...(withBaseline&&{head:commit.out.trim()}),
+    ...(tracked&&{tracked:verified,root:root.out.trim()}),
+    ...(creatable&&{creatable:!!verified&&ignored.code===1}) };
 }
 
 async function readSetting(root, file) {
@@ -187,7 +198,7 @@ async function readSetting(root, file) {
   return fs.readFile(target, 'utf8');
 }
 
-export async function inspectProject(input) {
+export async function inspectProject(input,{offline=false,tracked,creatable}={}) {
   const selected = localPath(projectInput(input));
   if (!selected) throw new Error('请输入本机 Unity 项目根目录的绝对路径');
   let root, version;
@@ -204,6 +215,6 @@ export async function inspectProject(input) {
   const settings = await readSetting(root, 'EditorSettings.asset').catch(() => '');
   const modes = settings.split(/\r?\n/).filter(line => /^\s*m_SerializationMode:/.test(line));
   const forceText = modes.length === 1 && /^\s*m_SerializationMode:\s*2\s*$/.test(modes[0]);
-  const [git, unity] = await Promise.all([inspectGit(root, forceText), probeUnity(root)]);
+  const [git, unity] = await Promise.all([inspectGit(root, forceText, offline, tracked, creatable), offline ? undefined : probeUnity(root)]);
   return { path: root, name: path.basename(root), version, forceText, git, unity };
 }

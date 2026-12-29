@@ -1,17 +1,20 @@
 import manifest from '../plugin.json' with {type:'json'};
 import { DatabaseSync } from 'node:sqlite'
 import { schedulingIssue, promptTargets, addTargets, diffPaths, targetLimit } from './parallel.mjs'
-import { runBatch } from './batch.mjs'
+import { runBatch, batchCriteria } from './batch.mjs'
 import { createVersions, memberOf } from './rework.mjs'
 import { editorJobs } from './editor-jobs.mjs'
-import { createHandoff, reviewInputs } from './handoff.mjs'
+import { createCorrectionRuns, correctionReport } from './correction-run.mjs'
+import { createHandoff, reviewInputs, correctionHandoff, caseHandoff } from './handoff.mjs'
+import { designSchema } from './correction-case.mjs'
+import { patchSchema } from './correction-writer.mjs'
 import { randomUUID } from 'node:crypto'
 import { connectConversation, conversationHistory, historyPrompt } from './conversation.mjs'
 import { planRules, planSchema, reviewSchema, schemaFor, workerIds, summaryRules, proposedPlan, checkedTasks, summarizeDispatch, nameOf } from './dispatch.mjs'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, mkdtempDisposableSync } from 'node:fs'
 import { join } from 'node:path'
 import { runCodex, checkCodex } from './runner.mjs'
-import { parseAttachment } from './evidence.mjs'
+import { parseAttachment, digest } from './evidence.mjs'
 import { createAcceptance, criteriaFor } from './acceptance.mjs'
 import {draftGoal,explicitReadOnly,inferKind,validateGoal,validateOriginal} from './goals.mjs'
 import {implementing,noteConcurrent,preflightGoal} from './development.mjs'
@@ -80,14 +83,20 @@ export function createStudio(dataDir, services={}) {
   const drafts=createDrafts(db,{detail,editions,acceptance,changedDesk:t=>desk.changed(t),
     settings:()=>({agents:profiles.all(),branch:project?.git?.branch,parallel:parallelEnabled(),context:documents.summary(path).token})})
   const memory=projectMemory(db,{detail,inbox,review:t=>acceptance.dispatch('acceptance.get',t,{},save)})
+  const reviewEdits=new Set(['acceptance.review','acceptance.attach','acceptance.detach','acceptance.select'])
   function reviewAction(action,t,p,proof){
     const result=acceptance.dispatch(action,t,p,save,proof)
     if(action==='acceptance.get'){
       if(result.verdict==='accepted'&&memory.exists(t,result.version))result.hasMemory=true
       const activeJob=editor.current(t)
       if(activeJob)result.editorJob=activeJob
+      if(!p.readOnly){
+        const run=corrections.latest(t)
+        if(run)result.correction=run
+      }
     }
-    if(['acceptance.review','acceptance.attach','acceptance.detach','acceptance.select'].includes(action)){
+    if(action==='acceptance.report')result.markdown+=correctionReport(corrections.latest(t))
+    if(reviewEdits.has(action)){
       // A memory failure must never undo a successful human review.
       try{
         const item=memory.onReview(t,result)
@@ -96,14 +105,46 @@ export function createStudio(dataDir, services={}) {
     }
     return result
   }
-  const editor=editorJobs({verify:services.verifyEditor,checkPath,
+  const editor=editorJobs({db,verify:services.verifyEditor,checkPath,
     get:p=>{
       const task=detail(p.id)
       if(task.status!=='done')throw Error('只能验证已完成的任务')
       return acceptance.dispatch('acceptance.get',task,{},save)
     },
     attach:(p,file,proof)=>reviewAction('acceptance.attach',detail(p.id),{...file,version:p.version,share:p.share},proof)})
-  const desk=createDesk(db,detail,editor.currentId)
+  // A report attached by this run advances the root review. Its authority
+  // (the original goal, delivery, members and permissions) must stay fixed.
+  function correctionSource(p){
+    if(!path)throw Error('项目已变更，请刷新后重试')
+    const task=detail(p.id)
+    if(task.status!=='done')throw Error('只能诊断已完成的开发验收任务')
+    const record=reviewAction('acceptance.get',task,{readOnly:true})
+    if(record.version!==p.version)throw Error('验收版本已变更，请刷新后重试')
+    const plan=task.dispatch
+    const latestId=plan?.approvedAt?editions.versions(task.id).latestId:task.id
+    const agents=profiles.all()
+    const roles=Object.entries(agents).map(([role,a])=>[role,a.revision,a.access]).sort()
+    const ids=new Set([task.id,record.selection?.from,
+      ...(record.selection?.picks||[]).map(t=>t.taskId),...(record.assessment?.tests?.runs||[]).map(f=>f.taskId)].filter(Boolean))
+    // Walk only this delivery's sources. A reworked writer can refer to a
+    // superseded member which is no longer present in the latest task list.
+    const members=[]
+    for(const id of ids){
+      const item=id===task.id?task:detail(id),batch=item.dispatch
+      if(item!==task)members.push([id,acceptance.checklist(item).version])
+      for(const source of [item.parent,item.previousId,item.peer?.id,item.audioSource,
+        batch?.originId,batch?.seriesId,batch?.recheckOf,batch?.previousBatchId,
+        ...(batch?.tasks||[]).flatMap(t=>[t.id,t.sourceParent])])if(source)ids.add(source)
+    }
+    // The latest edition changes exactly once, when the owned repair batch
+    // is created. The queue checks the expected latest ID independently.
+    const authority=digest(JSON.stringify([path,task.id,task.status,!!task.archived,task.goal,plan,
+      record.selection?.hash,record.selectionEpoch,record.delivery?.confirmed,roles,parallelEnabled(),documents.summary(path).token,members]))
+    return {task,record,latestId,authority,ids,canWrite:['write','full'].includes(agents.code?.access),ordinary:agents.code?.access==='write'}
+  }
+  const corrections=createCorrectionRuns(db,{read:correctionSource,checkPath,inspect,editor,
+    prepare:prepareRepair,dispatchRepair,qualityEditor:services.qualityEditor,changed:key=>desk.changed({path:key})})
+  const desk=createDesk(db,detail,editor.currentId,corrections.locked)
   const removeTasks=createTaskDeletion(db)
   let path=db.prepare("SELECT value FROM prefs WHERE key='project'").get()?.value||''
   db.exec(`CREATE TABLE IF NOT EXISTS workspace_projects(
@@ -176,7 +217,7 @@ export function createStudio(dataDir, services={}) {
     }]))
   }
   let project=null, unity={online:false,matched:false,detail:'正在通过 Unity CLI 检测编辑器'}, codex={available:false,detail:'正在检测 Codex'}, issue='', switching=false
-  function save(t){t.updated=Date.now();persist.run(t.id,t.path,t.created,JSON.stringify(t));desk.changed(t)}
+  function save(t){if(!db.isOpen)return;t.updated=Date.now();persist.run(t.id,t.path,t.created,JSON.stringify(t));desk.changed(t)}
   const childAtRestart=db.prepare('SELECT body FROM tasks WHERE id=? AND project=?')
   for(const {body} of db.prepare("SELECT body FROM tasks WHERE json_extract(body,'$.status') IN ('running','queued')").all()){
     const t=JSON.parse(body);t.status='stopped';delete t.question
@@ -227,6 +268,7 @@ export function createStudio(dataDir, services={}) {
       role:t.role,files:[...targets.values()],conflicts:t.conflicts||[]
     }))
     return {version:manifest.version,desk:desk.summary(path,profiles),pendingPlans:pendingPlans.all(path).map(brief),parallelFullAccess:parallelEnabled(),parallelRuns,fullAccessUsed:!!usedFull.get(path),...(!path&&{scratch}),...(services.development&&{development:true}),platform:process.platform,arch:process.arch,agents:summaries(profiles),customAgents:custom.list(path),templates:summaries(templates),
+      correctionSettings:corrections.settings(path),
       context:documents.summary(path),memorySettings:memory.settings(path),candidateCount:inbox.count(path),projects:recent.all(),path,project,unity,codex,issue,tasks}
   }
   function checkPath(p){
@@ -257,7 +299,7 @@ export function createStudio(dataDir, services={}) {
       if(selectAll){
         if(idle(item))items.push({id:item.id,status:item.status,verdict:item.verdict,archived})
       }else{
-        if(editor.currentId(path)===item.id)item.verifying=true
+        if(editor.currentId(path)===item.id||corrections.locked(path,item.id))item.verifying=true
         items.push(item)
         if(items.length>50)break
       }
@@ -271,7 +313,7 @@ export function createStudio(dataDir, services={}) {
     return JSON.parse(r.body)
   }
   function idle({id,status}){
-    return ['done','failed','stopped'].includes(status)&&!running.has(id)&&editor.currentId(path)!==id
+    return ['done','failed','stopped'].includes(status)&&!running.has(id)&&editor.currentId(path)!==id&&!corrections.locked(path,id)
   }
   function assertIdle(id){
     const t=detail(id)
@@ -329,11 +371,14 @@ export function createStudio(dataDir, services={}) {
       if(operation==='delete'){
         result=removeTasks(path,ids,p,assertIdle)
       }else{
-        for(const id of ids){
-          const t=assertIdle(id)
+        // Validate the whole snapshot before save() can invalidate the desk
+        // or update any task, even when the last member is the busy one.
+        const tasks=ids.map(assertIdle)
+        if(['archive','restore'].includes(operation)&&tasks.some(t=>!!t.archived===(operation==='archive')))
+          throw Error('归档状态已变化，请刷新任务记录')
+        for(const t of tasks){
           if(operation==='skip'||operation==='unskip')acceptance.setSkipped(t,operation==='skip')
           else{
-            if(!!t.archived===(operation==='archive'))throw Error('归档状态已变化，请刷新任务记录')
             if(operation==='archive')t.archived=true
             else delete t.archived
           }
@@ -376,6 +421,10 @@ export function createStudio(dataDir, services={}) {
     FROM tasks WHERE project=? AND json_extract(body,'$.parent')=? ORDER BY created DESC,rowid DESC`)
   function showTask(id){
     const t=detail(id),entry=running.get(id)
+    if(t.dispatch?.previousBatchId&&['failed','stopped'].includes(t.status)){
+      const run=corrections.latest(t)
+      if(run?.newTaskId===id&&run.id===t.dispatch.previousBatchId)t.correctionSource={id:run.id,runId:run.runId}
+    }
     if(t.team&&!t.dispatch)t.members=teamMembers.all(path,id)
     for(const m of t.memories||[])if(m.taskId&&!sourceExists.get(m.taskId,path))m.sourceDeleted=true
     Object.assign(t,currentResult(t))
@@ -458,9 +507,87 @@ export function createStudio(dataDir, services={}) {
       if(warnOverlap(run)&&run!==entry)save(run.t)
     }
   }
+  async function proposal({model,effort,serviceTier},prompt,signal,outputSchema,label){
+    const temp=mkdtempDisposableSync(join(scratch,'proposal-'))
+    try{
+      const answer=await run({cwd:temp.path,prompt,signal,proposalOnly:true,
+        outputSchema,writable:false,fullAccess:false,model,effort,serviceTier,skills:[],mcp:[]})
+      return answer.result
+    }catch{throw Error(label+'模型未返回有效的只读修改建议，未应用补丁。')}
+    finally{temp.remove()}
+  }
+  async function executeCorrection(t,controller,settings){
+    const {repair,criteria,selection}=settings,summary=settings.mode==='summary'
+    const {addition}=repair.scope
+    const signal=AbortSignal.any([repair.signal,controller.signal])
+    let before
+    t.status='running'
+    if(!summary)running.set(t.id,{t,controller})
+    try{
+      signal.throwIfAborted()
+      if(summary){
+        const failed=t.dispatch.tasks.find(row=>row.status!=='done')
+        if(failed)throw Error(failed.error||'纠错任务未完成，请检查文件差异。')
+        const reviews=t.dispatch.tasks.map(row=>({role:row.role,decision:'insufficient',
+          evidence:row.role==='code'?'核对程序实施记录与新版 Unity 复测。':'沿用原交付，请按原验收标准核对。'}))
+        t.result=summarizeDispatch(t,JSON.stringify({summary:'定向纠错交付 · 请查看文件差异及实际复测结果。',reviews}))
+        t.steps.at(-1).status='completed'
+        t.status='done'
+        acceptance.capture(t,{criteria,selection,material:settings.leadContext,verifyEntries:settings.verifyEntries})
+        return
+      }
+      if(t.role!=='code'||t.id!==repair.writerId||!t.writable||t.fullAccess||t.profile.access!=='write')
+        throw Error('未取得本轮唯一的程序写入资格。')
+      log(t,addition?'测试成员只读起草用例 · 复现成立前仅允许程序任务创建批准的测试。':
+        '已复现目标断言 · 程序模型仅接收方法和失败摘要，不能执行命令或写文件。')
+      save(t)
+      await repair.guard()
+      signal.throwIfAborted()
+      before=acceptance.implementation.begin(t)
+      if(!before||before.insufficient)throw Error('无法取得程序实施基线。')
+      if(addition){
+        const draft=await proposal(settings.test,caseHandoff(repair),signal,designSchema,'测试')
+        repair.actual=await repair.addTest(t,draft,(path,code)=>{
+          t.diff='--- /dev/null\n+++ '+path+'\n'+code.trimEnd().split('\n').map(s=>'+ '+s).join('\n')+'\n'
+          log(t,'已新增 '+path+'，等待 Unity 导入、生成 .meta 并复现原版。')
+          save(t)
+        })
+        await repair.guard()
+        signal.throwIfAborted()
+        log(t,'已复现目标断言，测试和配套文件已锁定。')
+        save(t)
+      }
+      const raw=await proposal(settings.code,correctionHandoff(repair),signal,patchSchema,'程序')
+      signal.throwIfAborted()
+      const patch=await repair.apply(t,raw,applied=>{
+        t.diff=(t.diff||'')+'--- '+applied.path+'\n+++ '+applied.path+'\n- '+applied.original+'\n+ '+applied.replacement
+        save(t)
+      })
+      t.result='已修改 '+patch.path+' 中 '+repair.scope.call+' 的返回表达式。等待 Unity 重新加载并实测。'
+      const result=acceptance.implementation.end(t,before)
+      before=undefined
+      if(t.blocked||result.changes.length!==(addition?3:1)||!result.changes.some(c=>c.path===patch.path&&c.after.hash===patch.afterHash))
+        throw Error('程序实施记录不完整，请检查本轮差异。')
+      t.status='done'
+      acceptance.capture(t,{criteria,files:[patch.path,...(addition?[addition.target.testPath]:[])]})
+      log(t,t.result)
+    }catch(e){
+      t.status=signal.aborted?'stopped':'failed'
+      t.error=signal.aborted?'已停止定向纠错':e.code?.startsWith?.('ERR_SQLITE')?'本地记录未能保存，请核对文件差异。':message(e)
+      if(t.dispatch)t.dispatch.phase=t.status
+      log(t,t.error)
+      throw e
+    }finally{
+      if(before&&db.isOpen)acceptance.implementation.end(t,before)
+      save(t)
+      if(!summary)running.delete(t.id)
+      wakeBatches()
+    }
+  }
   async function execute(t,controller,instruction='',settings){
     const profile=settings[t.role], attached=!!t.path&&profile.access!=='isolated'
     t.profile=snapshot(profile,t.writable,attached,t.fullAccess)
+    if(settings.repair)return executeCorrection(t,controller,settings)
     const material=attached?forRole(settings.context,t.role):null
     if(material&&settings.knowledgeIds)t.knowledgeIds=material.entries.map(e=>e.id)
     if(material){
@@ -748,6 +875,52 @@ export function createStudio(dataDir, services={}) {
     return draftGoal({prompt:source.goal?.original||source.prompt,criteria:source.dispatch.criteria,
       goal:goal?{...source.goal,...goal}:source.goal,rows})
   }
+  function prepareRepair(source,{call,addition}){
+    if(running.size||switching||issue||!codex.available||!path||source.path!==path)
+      throw Error('请等待其他任务完成，并确认项目和 Codex 均可用。')
+    const agents=profiles.all()
+    const edits=source.goal.targets.filter(t=>t.action!=='preserve')
+    if(agents.code?.access!=='write'||edits.length!==1||edits[0].action!=='modify'||edits[0].role!=='code'||
+      source.dispatch.tasks.some(r=>r.status!=='done'||r.role!=='code'&&r.kind==='implementation'))
+      throw Error('需要普通写入权限和唯一的程序修改目标，其余成员须能原样保留。')
+    const tasks=source.dispatch.tasks.map(({role})=>role==='code'?
+      {role,action:'revise',access:'write',feedback:'修复 '+call+' 的返回逻辑，保留原测试及其他交付。'}:{role,action:'keep'})
+    const change=editions.prepare({path,id:source.id,version:source.dispatch.version,approved:true,tasks},agents)
+    let objective=source.goal
+    if(addition){
+      if(!agents.test||agents.test.access==='isolated')throw Error('测试成员不可用，请核对测试角色及项目读取权限。')
+      const {mode,filter,testPath}=addition.target
+      objective={...objective,targets:[...objective.targets,{role:'code',action:'add',path:testPath}],
+        tests:[...objective.tests,{mode,filter}]}
+    }
+    const goal=reviewObjective(source,change.rows,objective)
+    validateGoal(goal,change.rows)
+    if(addition)validateOriginal(goal,source.goal)
+    validateOriginal(goal,source.dispatch.required)
+    preflightGoal(path,goal,change.rows)
+    const selected=['lead','code']
+    const leadContext=agents.lead.access==='isolated'?null:
+      forRole(selectKnowledge(documents.forTask(path,{participants:selected}),source.knowledgeIds,['lead']),'lead')
+    acceptance.requireSameReview(source,{criteria:batchCriteria(change.rows,goal.criteria),
+      material:leadContext,verifyEntries:source.dispatch.verifyEntries})
+    const {selection}=acceptance.delivery.source(source.id)
+    if(selection?.picks.some(p=>!source.dispatch.tasks.some(row=>row.role===p.role&&row.id===p.taskId)))
+      throw Error('当前选择包含其他版本的交付，请先通过人工返工明确保留的版本。')
+    return {agents,change,goal,selected,leadContext,selection:acceptance.delivery.carry(source,change.rows)}
+  }
+  async function dispatchRepair(repair){
+    const source=detail(repair.id)
+    const {agents,change,goal,selected,leadContext,selection}=prepareRepair(source,repair.scope)
+    const {rows}=change
+    const validate=role=>{
+      repair.signal.throwIfAborted()
+      if(profiles.all()[role].revision!==agents[role].revision)throw Error('角色配置已变化。')
+    }
+    const settings={repair,rework:change.workers,prerequisite:acceptance.implementation.prerequisite,leadContext,selection}
+    if(repair.scope.addition)settings.test={...agents.test,access:'read',skills:[],mcp:[],pipeline:false}
+    for(const k of selected)settings[k]={...agents[k],skills:[],mcp:[],pipeline:false}
+    return startBatch({p:{branch:repair.branch,parallel:parallelEnabled()},source,change,rows,goal,selected,settings,validate})
+  }
   async function approveDispatch(p,rework=false){
     if(rework)checkPath(p)
     else reviewPlan(p)
@@ -755,6 +928,7 @@ export function createStudio(dataDir, services={}) {
     if(!codex.available||issue)throw Error(issue||codex.detail||'Codex 不可用')
     const origin=profiles,initial=profiles.all()
     function prepare(){
+      if(corrections.locked(path,p.id))throw Error('请先停止补测或纠错，再审核返工清单')
       const next=editions.prepare(p,initial)
       drafts.check(next.prior,'rework',p)
       if(p.deliveryVersion!==acceptance.delivery.source(p.id).deliveryVersion)
@@ -792,7 +966,7 @@ export function createStudio(dataDir, services={}) {
       if(row.access==='write'&&(!fresh?.git.writable||!fresh.forceText))
         throw Error('普通写入需要可写分支、干净的工作区和 Force Text，请检查项目状态')
     }
-    if([...running.values()].some(r=>r.t.role==='lead'||r.t.team))throw Error('主控正在执行其他任务，请稍后派发')
+    if(corrections.repairing()||[...running.values()].some(r=>r.t.role==='lead'||r.t.team))throw Error('主控正在执行其他任务，请稍后派发')
     validateGoal(goal,rows)
     validateOriginal(goal,source.dispatch.required)
     preflightGoal(path,goal,rows)
@@ -809,15 +983,20 @@ export function createStudio(dataDir, services={}) {
       settings.rework=change.workers
       settings.selection=acceptance.delivery.carry(source,rows)
     }
+    return startBatch({p,source,change,rows,goal,selected,settings,validate})
+  }
+  function startBatch({p,source,change,rows,goal,selected,settings,validate}){
+    const {repair}=settings
     const children=new Map(change?.retained)
     let root=source
     db.exec('SAVEPOINT approve_dispatch')
     try{
       if(change){
-        drafts.consume(source,'rework',p)
+        if(!repair)drafts.consume(source,'rework',p)
         root=create('lead','第 '+change.edition+' 版 · '+change.goal)
         root.dispatch={version:0,seriesId:change.seriesId,edition:change.edition,previousBatchId:source.id,
           criteria:source.dispatch.criteria||[],verifyEntries:source.dispatch.verifyEntries}
+        if(repair?.scope.addition)root.dispatch.required=goal
         if(source.knowledgeIds)root.knowledgeIds=source.knowledgeIds
         const audio=children.get('audio')
         if(audio?.audio?.length){root.audio=audio.audio;root.audioSource=audio.id}
@@ -833,6 +1012,12 @@ export function createStudio(dataDir, services={}) {
         if(redo)Object.assign(child,{previousId:redo.previous.child.id,round:redo.history.round,conversationId:redo.history.conversationId})
         child.dispatched=true
         child.goal=goal
+        if(repair){
+          child.correctionId=repair.runId
+          child.correctionTests=repair.tests
+          repair.writerId=child.id
+          repair.link(root.id,child.id)
+        }
         if(row.access==='full'){
           child.fullAccess=true
           log(child,'已审核使用该角色的完全权限 · 可访问工作目录外文件和网络')
@@ -854,7 +1039,15 @@ export function createStudio(dataDir, services={}) {
       db.exec('ROLLBACK TO approve_dispatch; RELEASE approve_dispatch')
       throw error
     }
-    void runBatch(root,children,settings,{running,parallelEnabled,validate,execute,save,log})
+    const pending=runBatch(root,children,settings,{running,parallelEnabled,validate,execute,save,log})
+    if(repair){
+      const stop=()=>running.get(root.id)?.controller.abort()
+      repair.signal.addEventListener('abort',stop,{once:true})
+      return pending.then(()=>root).finally(()=>{
+        repair.signal.removeEventListener('abort',stop)
+        if(db.isOpen)void refresh().catch(()=>{})
+      })
+    }
     return {id:root.id}
   }
   // A recheck is a new read-only lead task. Keep the approved batch, all
@@ -875,6 +1068,7 @@ export function createStudio(dataDir, services={}) {
     if(scope!==profiles||profile.revision!==p.revision||profiles.all().lead.revision!==profile.revision)
       throw Error('主控配置已更新，请重新核对')
     const prior=detail(p.id),plan=prior.dispatch
+    if(corrections.repairing()||corrections.locked(path,p.id))throw Error('请先停止补测或纠错，再重新汇总')
     if(prior.role!=='lead'||prior.status!=='done'||plan?.phase!=='complete'||!plan.approvedAt||!plan.tasks.length)
       throw Error('只能重新汇总已完成的主控派发')
     if(plan.version!==p.version)throw Error('派发版本已变化，请刷新')
@@ -952,7 +1146,9 @@ export function createStudio(dataDir, services={}) {
       case 'parallel.set':{
         checkPath(p)
         if(typeof p.enabled!=='boolean')throw Error('请明确指定并行开关状态')
+        const changed=p.enabled!==parallelEnabled()
         saveParallel.run(path,p.enabled?'1':'0')
+        if(changed)corrections.invalidate('permissions','并行权限已更新，请重新诊断。')
         wakeBatches()
         return {parallelFullAccess:parallelEnabled()}
       }
@@ -1004,12 +1200,23 @@ export function createStudio(dataDir, services={}) {
       case 'history': return history(p)
       case 'tasks.selection':return selectTasks(p)
       case 'tasks.manage':return manageTasks(p)
-      case 'editor.verify':case 'editor.result':case 'editor.cancel':return editor.dispatch(action,p)
+      case 'correction.configure':case 'correction.preview':case 'correction.approve':case 'correction.get':case 'correction.cancel':
+        return corrections.dispatch(action,p)
+      case 'editor.verify':case 'editor.result':case 'editor.cancel':case 'editor.correction':
+        if(action==='editor.verify'&&corrections.busy())throw Error('正在'+(corrections.repairing()?'纠错':'补测')+'，请等待结束后再验证')
+        return editor.dispatch(action,p)
       case 'acceptance.check': case 'acceptance.select':
       case 'acceptance.get': case 'acceptance.review': case 'acceptance.report': case 'acceptance.source': case 'acceptance.previews':
       case 'acceptance.attach': case 'acceptance.file': case 'acceptance.detach':{
         checkPath(p)
-        return reviewAction(action,detail(p.id),p)
+        const task=detail(p.id)
+        const result=reviewAction(action,task,p)
+        if(reviewEdits.has(action)){
+          if(corrections.locked(path,p.id))corrections.invalidate('review_changed','交付或验收已变更，请重新诊断。')
+          const latest=corrections.latest(task)
+          if(latest)result.correction=latest
+        }
+        return result
       }
       case 'audio.preview': checkPath(p);return sounds.preview(p.spec)
       case 'audio.read': checkPath(p);return sounds.get(detail(p.id),p.index)
@@ -1035,19 +1242,31 @@ export function createStudio(dataDir, services={}) {
         const {title,body,evidence}=p
         return inbox.add(detail(p.id),{title,body,evidence})
       }
-      case 'context.review':checkPath(p);memory.checkProposal(path,p);return inbox.review(path,p)
+      case 'context.review':{
+        checkPath(p)
+        memory.checkProposal(path,p)
+        const result=inbox.review(path,p)
+        if(p.decision==='approve')corrections.invalidate('context_changed','项目资料已更新，请重新诊断。')
+        return result
+      }
       case 'memory.list':case 'memory.match':case 'memory.configure':case 'memory.extract':
       case 'memory.update':case 'memory.propose':case 'memory.forget':
         checkPath(p);return memory.dispatch(action,p,profiles.all())
       case 'context.get': checkPath(p);return documents.get(path)
       case 'context.preview': checkPath(p);return documents.preview(path,p.sources,p.entryId)
-      case 'context.save': checkPath(p);return documents.save(path,p)
+      case 'context.save':{
+        checkPath(p)
+        const result=documents.save(path,p)
+        corrections.invalidate('context_changed','项目资料已更新，请重新诊断。')
+        return result
+      }
       case 'agent.create':case 'agent.archive':{
         checkPath(p)
         const {scope,role}=custom.change(action,p,k=>[...running.values()].some(({t})=>
           t.role===k||t.dispatch?.tasks?.some(item=>item.role===k))||
           pendingPlans.all(path).some(t=>detail(t.id).dispatch.tasks.some(item=>item.role===k)))
         profiles=scope
+        corrections.invalidate('permissions','角色配置已更新，请重新诊断。')
         return {role,customAgents:custom.list(path),agents:summaries(scope)}
       }
       case 'agents':{
@@ -1061,11 +1280,13 @@ export function createStudio(dataDir, services={}) {
         const current=await roleCatalog(scope,[p.config])
         if(target(p)!==scope)throw Error('项目已变更，请刷新后重试')
         const profile=scope.save(p.role,p.config,p.revision,current)
+        if(scope===profiles)corrections.invalidate('permissions','角色配置已更新，请重新诊断。')
         return {profile,agents:summaries(scope)}
       }
       case 'agent.reset':{
         const scope=target(p)
         const profile=scope.reset(p.role,p.revision)
+        if(scope===profiles)corrections.invalidate('permissions','角色配置已更新，请重新诊断。')
         return {profile,agents:summaries(scope)}
       }
       case 'detail': if(p.path!==undefined)checkPath(p);return showTask(p.id)
@@ -1090,6 +1311,7 @@ export function createStudio(dataDir, services={}) {
         if(p.from!==undefined&&p.from!==path)throw Error('项目已变更，请刷新后再切换')
         switching=true
         try{
+          corrections.invalidate('project','项目已切换，请核对编辑器状态并重新诊断。')
           if(refreshing)await refreshing
           const newProject=p.path.trim()?await inspect(p.path.trim()):null
           const newUnity=newProject?.unity||await probe()
@@ -1139,7 +1361,10 @@ export function createStudio(dataDir, services={}) {
         if(switching||p.path!==path||issue||origin!==profiles)throw Error('项目状态已变更，请刷新后重试')
         // A deletion confirmed while the catalog was loading may have
         // removed this conversation and all of its dependent turns.
-        if(history)detail(p.continueFrom)
+        if(history){
+          detail(p.continueFrom)
+          if(corrections.locked(path,p.continueFrom))throw Error('请先停止补测或纠错，再继续对话')
+        }
         const settings=Object.fromEntries(selected.map(k=>{
           const profile=profiles.resolve(k,inventory)
           if(profile.revision!==initial[k].revision||(p.revisions&&p.revisions[k]!==profile.revision))throw Error('角色设置已更新，请刷新后重新发送')
@@ -1166,6 +1391,7 @@ export function createStudio(dataDir, services={}) {
           const ready=path?project&&p.branch===project.git.branch&&(fullAccess||(project.git.writable&&project.forceText)):fullAccess
           if(isTeam||!allowed||!ready)throw Error('请检查写入权限、分支和项目状态')
         }
+        if(corrections.repairing())throw Error('正在定向纠错，请等待本轮结束。')
         const busy=[...running.values()].map(r=>r.t)
         const conflict=schedulingIssue(busy,{selected,team:isTeam,writable,fullAccess},parallelEnabled())
         if(conflict)throw Error(conflict)
@@ -1215,6 +1441,11 @@ export function createStudio(dataDir, services={}) {
         return {id:t.id}
       }
       case 'stop':{
+        if(corrections.locked(path,p.id)){
+          if(p.path!==undefined)checkPath(p)
+          corrections.invalidate('user_cancelled','已停止等待，保留已产生的差异和证据。已启动的 Unity 测试可能仍在运行。')
+          return {ok:true}
+        }
         const item=running.get(p.id)
         if(!item&&typeof p.id==='string'){
           for(const entry of running.values())if(entry.stopChild?.(p.id))return {ok:true}
@@ -1225,5 +1456,9 @@ export function createStudio(dataDir, services={}) {
       default:throw Error('不支持的操作')
     }
   }
-  return {dispatch,isBusy:()=>running.size>0||switching||editor.busy(),close:()=>{editor.invalidate();db.close()}}
+  return {dispatch,isBusy:()=>running.size>0||switching||editor.busy()||corrections.busy(),close:()=>{
+    corrections.invalidate('restart','工作台服务中断。请核实编辑器状态和文件差异，重新诊断后再继续。')
+    editor.invalidate()
+    db.close()
+  }}
 }

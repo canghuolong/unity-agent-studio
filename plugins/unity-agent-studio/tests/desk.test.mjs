@@ -1,9 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
+import {execFileSync} from 'node:child_process'
+import {mkdtempDisposableSync,readFileSync,realpathSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {createStudio} from '../lib/studio.mjs'
 import {join} from 'node:path'
 import {setImmediate as tick} from 'node:timers/promises'
 import {workspace} from './workspace.mjs'
+import {repairFixture,retestFixture} from './quality-fixture.mjs'
 
 const list=(w,args={})=>w.send('desk.list',{path:w.a,...args})
 const pin=(w,role,pinned,path=w.a)=>w.send('desk.pin',{path,role,pinned})
@@ -120,4 +125,158 @@ test('role pins are project-local, persistent, validated and independent of agen
   for(const k of ['code','art','test'])await pin(w,k,false)
   assert.deepEqual((await summary(w)).pins,[])
   assert.equal(w.calls.length,0)
+})
+
+test('the desk expires snapshots on both sides of a stopped retest, even when no task changed',async t=>{
+  const w=await retestFixture(t,{hold:[1]})
+  const other=await w.run({role:'art',prompt:'桌面独立待办'})
+  const select=async()=>w.send('tasks.selection',{source:'review',revision:(await summary(w)).revision})
+  const before=await select()
+  const run=await w.approve(await w.preview())
+  await w.until(run.runId,r=>!!r.editorRunId)
+  const during=await select()
+  assert.deepEqual(during.items.map(t=>t.id),[other.id])
+  assert.equal((await list(w,{kind:'review'})).selectable,1)
+  await w.send('stop',{id:w.id})
+  await tick()
+  assert.equal((await w.status(run.runId)).phase,'cancelled')
+  for(const {selection} of [before,during])
+    await assert.rejects(w.send('tasks.manage',{selection,operation:'skip'}),/变化/)
+  const after=await list(w,{kind:'review'})
+  assert.equal(after.selectable,2)
+  assert.ok(after.items.every(item=>!item.verifying))
+  assert.equal((await w.get()).files.length,0)
+})
+
+test('a restart during the new edition retest keeps the writer and both editions, ignores late evidence and expires the desk',async t=>{
+  const pending=Promise.withResolvers(),late=Promise.withResolvers()
+  const w=await repairFixture(t,{art:true,beforeResult:async i=>{
+    if(i===4){pending.resolve();await late.promise}
+  }})
+  const plan=await w.preview()
+  const {runId}=await w.approve(plan)
+  await pending.promise
+  const active=await w.status(runId)
+  assert.equal(active.completed.length,1)
+  const item=(await list(w,{kind:'review'})).items.find(t=>t.id===active.newTaskId)
+  assert.ok(item?.verifying)
+  const prior=await w.send('acceptance.get',{id:active.newTaskId})
+  const writer=await w.send('detail',{id:active.writerId})
+  assert.equal(writer.status,'done')
+  const content=w.read()
+  assert.notEqual(content,w.original)
+  w.restart()
+  late.resolve()
+  await tick()
+  const now=await list(w,{kind:'review'})
+  assert.ok(now.items.some(t=>t.id===active.newTaskId&&!t.verifying))
+  assert.ok(!now.items.some(t=>t.id===w.id))
+  const stopped=await w.status(runId)
+  assert.equal(stopped.phase,'interrupted')
+  assert.equal(stopped.editorRunId,'unity-case-4')
+  assert.equal(stopped.stoppedAt,'verifying')
+  assert.equal((await w.send('detail',{id:active.writerId})).diff,writer.diff)
+  assert.deepEqual((await w.send('acceptance.get',{id:active.newTaskId})).files,prior.files)
+  assert.equal((await w.get()).files.length,1)
+  assert.equal(w.read(),content)
+  assert.equal((await w.approve(plan)).runId,runId)
+  assert.equal(w.requests.length,1)
+  assert.equal(w.starts.length,4)
+  w.restart()
+  await assert.rejects(w.send('tasks.manage',{ids:[active.newTaskId],revision:now.revision,operation:'archive'}),/变化/)
+})
+
+test('a lost write receipt preserves a readable writer diff and the interrupted edition links back without fabricating proof',async t=>{
+  const w=await repairFixture(t)
+  const plan=await w.preview()
+  let run
+  {
+    using db=new DatabaseSync(join(w.profile,'studio.sqlite'))
+    db.exec("CREATE TRIGGER lose_receipt BEFORE INSERT ON correction_events WHEN NEW.state='written' "+
+      "BEGIN SELECT RAISE(ABORT,'lost write receipt'); END;")
+    run=await w.until((await w.approve(plan)).runId)
+    db.exec('DROP TRIGGER lose_receipt')
+  }
+  assert.equal(run.phase,'blocked')
+  assert.notEqual(w.read(),w.original)
+  w.restart()
+  const failed=await w.send('detail',{id:run.newTaskId})
+  assert.equal(failed.status,'failed')
+  assert.deepEqual(failed.correctionSource,{id:w.id,runId:run.runId})
+  const writer=await w.send('detail',{id:run.writerId})
+  assert.match(writer.diff,/\+ clicks > 0 \? 1 : 0/)
+  const record=await w.get()
+  assert.equal(record.correction.observation.script,'after')
+  assert.equal(record.correction.change,undefined)
+  assert.deepEqual(record.correction.completed,[])
+  assert.match((await w.send('acceptance.report',{id:w.id})).markdown,/磁盘/)
+  assert.equal((await w.approve(plan)).runId,run.runId)
+  assert.equal(w.requests.length,1)
+})
+
+test('cold startup after process loss between writes or during a retest preserves only committed evidence',async()=>{
+  for(const stage of ['proposing','verifying']){
+    using temp=mkdtempDisposableSync(join(realpathSync.native(tmpdir()),'studio-loss-'))
+    // Exit the isolated owner without invoking close(). Its test directory
+    // belongs to the parent so a crash cannot leave fixtures behind.
+    execFileSync(process.execPath,['--disable-warning=ExperimentalWarning','--input-type=module'],{
+      cwd:import.meta.dirname,windowsHide:true,timeout:30000,
+      env:{...process.env,TEMP:temp.path,TMP:temp.path,TMPDIR:temp.path,STAGE:stage},
+      input:`
+        import {caseFixture} from './case-fixture.mjs'
+        import {writeFileSync} from 'node:fs'
+        import {join} from 'node:path'
+        import {tmpdir} from 'node:os'
+        const crash=async()=>{
+          const {id,path,profile}=w,run=await w.status(runId)
+          writeFileSync(join(tmpdir(),'checkpoint.json'),JSON.stringify({id,path,profile,run,plan}))
+          process.exit(0)
+        }
+        const w=await caseFixture({after(){}},{
+          proposal:draft=>{if(!draft&&process.env.STAGE==='proposing')return crash()},
+          result:(_,index)=>{if(index===3)return crash()}
+        })
+        const plan=await w.preview(),{runId}=await w.approve(plan)
+        await w.until(runId)
+        throw Error('expected abrupt exit')
+      `})
+    const {id,path,profile,run,plan}=JSON.parse(readFileSync(join(temp.path,'checkpoint.json')))
+    assert.equal(run.phase,stage)
+    assert.ok(run.active)
+    const contents=()=>[run.script,...run.testFiles.map(f=>f.path)].map(f=>readFileSync(join(path,f),'utf8'))
+    const files=contents(),calls=[]
+    const app=createStudio(profile,{
+      check:async()=>({available:true}),probe:async()=>({matched:false}),
+      inspect:async path=>({path,version:'6000.3.27f1',forceText:true,git:{branch:'feat/tea',writable:false}}),
+      run:async()=>calls.push('model'),verifyEditor:async()=>calls.push('editor')})
+    const send=(action,p={})=>app.dispatch(action,{path,id,...p})
+    try{
+      const recovered=await send('correction.get',{runId:run.runId})
+      assert.equal(recovered.phase,'interrupted')
+      assert.equal(recovered.stoppedAt,stage)
+      assert.deepEqual(recovered.completed,run.completed)
+      assert.equal(recovered.probe.editorRunId,'unity-new-1')
+      const writer=await send('detail',{id:run.writerId})
+      assert.match(writer.diff,/EntryReopenTests/)
+      if(stage==='proposing'){
+        assert.equal(writer.status,'stopped')
+        assert.equal((await send('detail',{id:run.newTaskId})).correctionSource.id,id)
+        assert.equal(recovered.change,undefined)
+        assert.equal((await send('acceptance.get')).files.length,0)
+      }else{
+        assert.equal(writer.status,'done')
+        assert.match(writer.diff,/\+ clicks > 0 \? 1 : 0/)
+        assert.equal(recovered.editorRunId,'unity-new-3')
+        const after=await send('acceptance.get',{id:run.newTaskId})
+        assert.deepEqual(after.files.map(f=>f.editor.runId),['unity-new-2'])
+        assert.equal(after.assessment.eligible,false)
+      }
+      const replay=await send('correction.approve',{planId:plan.planId,revision:plan.revision,confirmed:true})
+      assert.equal(replay.phase,'interrupted')
+      assert.equal(replay.runId,run.runId)
+      assert.equal(app.isBusy(),false)
+      assert.deepEqual(calls,[])
+      assert.deepEqual(contents(),files)
+    }finally{app.close()}
+  }
 })

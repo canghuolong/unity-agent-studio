@@ -11,6 +11,7 @@ function DeleteTasks({preview,roles,Sheet,busy,cancel,confirm}){
   const {items,ids,memories,candidates}=preview
   const chosen=items.filter(t=>ids.has(t.id)),related=items.filter(t=>!ids.has(t.id))
   const extras=['验收记录','附件','草稿']
+  if(preview.corrections)extras.push(preview.corrections+' 轮补测或纠错记录')
   if(memories)extras.push(memories+' 条项目记忆')
   if(candidates)extras.push(candidates+' 条待审核知识候选')
   function group(title,rows){
@@ -113,7 +114,7 @@ export function useTaskActions({data,items=[],scope,across,total,changed,roles,S
     }finally{running.current=false;lock(false)}
   }
   function checkbox(t){
-    return <label className="task-select-row" title={t.verifying?'请等待 Unity 验证完成':selectable(t)?undefined:'只能选择已完成、已失败或已停止的任务'}>
+    return <label className="task-select-row" title={t.verifying?'请等待质量检查结束后再选择':selectable(t)?undefined:'只能选择已完成、已失败或已停止的任务'}>
       <input type="checkbox" aria-label={'选择任务 '+t.prompt} disabled={frozen||!selectable(t)} checked={chosen.has(t.id)}
         onChange={e=>toggle([t],e.target.checked)}/>
     </label>

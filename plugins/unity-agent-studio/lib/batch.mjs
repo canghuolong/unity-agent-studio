@@ -4,6 +4,7 @@ import {nameOf} from './dispatch.mjs'
 const live=row=>row.status==='running'||row.status==='queued'
 const failed=row=>row.status==='failed'||row.status==='stopped'
 const reason=e=>String(e?.message||'任务执行失败').slice(0,800)
+export const batchCriteria=(rows,criteria)=>[...rows.map(r=>nameOf(r.role)+' Agent · '+r.criterion),...criteria]
 
 // The parent reserves the lead, not a worker slot. Other tasks can finish,
 // unlock dependencies or change the parallel policy while this batch waits.
@@ -117,7 +118,7 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
     await execute(root,controller,context,{...settings,mode:'summary',deliveries:rows.map(delivery),
       context:settings.leadContext,history:settings.leadHistory,
       knowledgeIds:root.knowledgeIds,verifyEntries:root.dispatch.verifyEntries,
-      criteria:[...rows.map(r=>nameOf(r.role)+' Agent · '+r.criterion),...root.dispatch.criteria]})
+      criteria:batchCriteria(rows,root.dispatch.criteria)})
   }catch(error){
     if(live(root)){
       const stopped=signal.aborted

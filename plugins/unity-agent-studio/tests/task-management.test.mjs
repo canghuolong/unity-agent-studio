@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {join} from 'node:path'
 import {workspace} from './workspace.mjs'
+import {repairFixture} from './quality-fixture.mjs'
+import {caseFixture,newPath} from './case-fixture.mjs'
 
 const manage=(w,operation,...tasks)=>w.send('tasks.manage',{path:w.a,operation,ids:tasks.map(t=>t.id)})
 const history=async(w,filter={})=>(await w.send('history',{path:w.a,...filter})).items.map(t=>t.id)
@@ -190,4 +192,79 @@ test('management validates the full selection and project before changing any ro
   await assert.rejects(w.send('history',{path:w.a,archived:'false'}))
   assert.deepEqual(await history(w),[a.id])
   assert.equal((await w.send('state')).desk.counts.review,1)
+})
+
+test('a cross-page snapshot and direct batches cannot split a test-first repair between its two writes',async t=>{
+  const waiting=Promise.withResolvers(),resume=Promise.withResolvers()
+  const w=await caseFixture(t,{art:true,proposal:async draft=>{
+    if(!draft){waiting.resolve();await resume.promise}
+  }})
+  const other=await w.run({role:'art',prompt:'不相关的独立交付'})
+  {
+    using db=new DatabaseSync(join(w.profile,'studio.sqlite'))
+    const insert=db.prepare('INSERT INTO tasks VALUES(?,?,?,?)')
+    for(let i=0;i<55;i++){
+      const row={id:'older-'+i,path:w.a,created:i,role:'test',prompt:'独立结果 '+i,status:'done'}
+      insert.run(row.id,w.a,i,JSON.stringify(row))
+    }
+  }
+  const before=await selectAll(w,'history'),desk=await selectAll(w,'review')
+  assert.ok(before.items.length>50&&desk.items.length>50)
+  const approval=await w.approve()
+  try{
+    await waiting.promise
+    const run=await w.status(approval.runId)
+    assert.ok(w.exists(newPath)&&w.exists(newPath+'.meta'))
+    assert.equal(w.read(),w.original)
+    const ids=[w.id,run.newTaskId,run.writerId,...w.task.dispatch.tasks.map(t=>t.id)]
+    const current=await selectAll(w,'history')
+    assert.ok(current.items.some(item=>item.id===other.id))
+    assert.ok(!current.items.some(item=>ids.includes(item.id)))
+    for(const {selection} of [before,desk])
+      await assert.rejects(w.send('tasks.manage',{selection,operation:'archive'}),/变化/)
+    const revision=(await w.send('state')).desk.revision
+    for(const id of ids){
+      for(const operation of ['archive','skip','delete'])
+        await assert.rejects(manage(w,operation,other,{id}),/验证|执行/)
+      assert.equal((await w.send('state')).desk.revision,revision)
+    }
+    assert.ok(!(await w.send('detail',{id:other.id})).archived)
+    assert.notEqual((await review(w,other)).verdict,'skipped')
+    assert.equal((await history(w,{archived:true})).length,0)
+    assert.equal((await w.status(approval.runId)).active,true)
+  }finally{resume.resolve()}
+  assert.equal((await w.until(approval.runId)).phase,'awaiting_review')
+  await assert.rejects(w.send('tasks.manage',{selection:before.selection,operation:'skip'}),/变化/)
+  await manage(w,'archive',other)
+  assert.deepEqual(await history(w,{archived:true}),[other.id])
+})
+
+test('retesting a repaired version locks the writer it replaced and all retained members, without blocking unrelated work',async t=>{
+  const wait=Promise.withResolvers()
+  const w=await repairFixture(t,{art:true,beforeResult:async index=>{
+    if(index===5)await wait.promise
+  }})
+  const oldWriter=w.task.dispatch.tasks.find(t=>t.role==='code')
+  const other=await w.run({role:'art',prompt:'无关的场景说明'})
+  const done=await w.until((await w.approve()).runId)
+  assert.equal(done.phase,'awaiting_review')
+  const id=done.newTaskId
+  const record=await w.send('acceptance.get',{id})
+  const next=await w.send('acceptance.detach',{id,version:record.version,fileId:record.files.at(-1).id})
+  const plan=await w.send('correction.preview',{id,version:next.version})
+  assert.ok(plan.retest?.ready,JSON.stringify([plan.action,plan.retest?.reason,plan.blockers]))
+  const {runId}=await w.approve(plan,{id})
+  try{
+    const all=await selectAll(w,'history')
+    const chain=[w.id,oldWriter.id,id,done.writerId,...w.task.dispatch.tasks.map(r=>r.id)]
+    assert.ok(!all.items.some(t=>chain.includes(t.id)))
+    assert.ok(all.items.some(t=>t.id===other.id))
+    await assert.rejects(manage(w,'archive',other,oldWriter),/验证|执行/)
+    await manage(w,'archive',other)
+    assert.deepEqual(await history(w,{archived:true}),[other.id])
+  }finally{
+    await w.cancel(runId,id)
+    wait.resolve()
+  }
+  assert.ok((await selectAll(w,'history')).items.some(t=>t.id===oldWriter.id))
 })

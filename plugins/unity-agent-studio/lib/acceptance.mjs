@@ -5,6 +5,7 @@ import {reviewPreviews} from './preview.mjs'
 import {randomUUID} from 'node:crypto'
 import {digest,parseAttachment,trackFiles,changedFiles} from './evidence.mjs'
 import {implementationLog,assessDevelopment,developmentReport,implementing,reviewedRuns} from './development.mjs'
+import {assessRepair} from './correction-repair.mjs'
 
 const labels={pending:'待验收',skipped:'无需验收',accepted:'验收通过',changes:'需修改',insufficient:'证据不足',stale:'需复验',
   pass:'通过',fail:'未通过'}
@@ -18,7 +19,7 @@ export function criteriaFor(input) {
   return clean
 }
 const entryHash=({id,title,body,refs})=>digest(JSON.stringify([id,title,body,refs]))
-function initial(t,{material,participants=[t.role],criteria=[],verifyEntries,commands,unity,files=[],legacy=false}={}){
+function reviewBasis(t,{material,participants=[t.role],criteria=[],verifyEntries}){
   const knowledge=(material?.entries||[]).map(entry=>({
     id:entry.id,title:entry.title,sources:entry.refs.map(ref=>ref.source),hash:entryHash(entry),
     roles:participants.filter(role=>!entry.roles||entry.roles.includes(role))
@@ -29,12 +30,16 @@ function initial(t,{material,participants=[t.role],criteria=[],verifyEntries,com
     if(t.audio?.length)checklist.push({label:'试听音效，确认音色、时长与触发场景符合要求'})
   }
   if(verifyEntries)for(const entry of knowledge)checklist.push({label:'核对「'+entry.title+'」',entryId:entry.id})
+  return {criteria:checklist,knowledge}
+}
+function initial(t,info={}){
+  const {material,commands,unity,files=[],legacy=false}=info
   const {tracked,skipped}=trackFiles(t.path,files)
   const unpaired=tracked.filter(f=>f.mate&&(f.hash==='deleted')!==(f.mateHash==='deleted')).map(f=>f.path)
   const automated={resultChars:t.result.length,skipped,commands,unity,unpaired,
     sounds:(t.audio||[]).map(({name,bytes,sha256,rate,peakDb,rmsDb,spec,refinement})=>
       ({name,bytes,sha256,rate,peakDb,rmsDb,spec,...(refinement&&{refinement})}))}
-  return {version:0,verdict:'pending',legacy,criteria:checklist,knowledge,tracked,
+  return {version:0,verdict:'pending',legacy,...reviewBasis(t,info),tracked,
     ...(material&&{rulesHash:digest(material.rules),revision:material.revision}),
     automated,history:[],files:[],items:[]}
 }
@@ -200,6 +205,12 @@ export function createAcceptance(db,documents,services){
   const lookupFile=db.prepare('SELECT content FROM review_files WHERE id=? AND task=?')
   const implementation=implementationLog(db)
   const recordFor=id=>JSON.parse(lookup.get(id)?.body||'null')
+  function requireSameReview(t,info){
+    const original=recordFor(t.id),next=reviewBasis(t,info)
+    if(!original||JSON.stringify(original.criteria)!==JSON.stringify(next.criteria)||
+      JSON.stringify(original.knowledge)!==JSON.stringify(next.knowledge))
+      throw Error('无法保留原验收清单和项目知识，请核对主控资料权限或使用人工返工。')
+  }
   function proofs(taskId,record){
     if(!record)return []
     const current=record.files.filter(f=>f.kind==='nunit').map(f=>{
@@ -208,8 +219,9 @@ export function createAcceptance(db,documents,services){
     })
     return [...(record.removedTests||[]).map(f=>({...f,taskId,detached:true})),...current]
   }
-  function assess(t,state,scans){
-    const a=assessDevelopment(t,state,{detail:services?.detail,versions:services?.versions,read:implementation.read,recordFor,proofs,scans})
+  function assess(t,state,scans,read=implementation.read){
+    const a=assessDevelopment(t,state,{detail:services?.detail,versions:services?.versions,read,recordFor,proofs,scans,
+      correction:(writer,after)=>assessRepair(db,writer,after)})
     if(!a)return state
     state.assessment=a
     if(state.delivery){
@@ -301,7 +313,10 @@ export function createAcceptance(db,documents,services){
         }
         if(state.dispatchIssues.length&&state.verdict==='accepted')state.verdict='stale'
       }
-      return assess(t,state,scans)
+      // A diagnostic must not become the first persisted observation of a
+      // writer stopped by a previous process. Normal reviews still recover it.
+      const read=action==='acceptance.get'&&p.readOnly?child=>implementation.read(child,{recover:false}):undefined
+      return assess(t,state,scans,read)
     }
     if(action==='acceptance.get')return view()
     if(action==='acceptance.report')return {markdown:report(t,view())}
@@ -385,5 +400,5 @@ export function createAcceptance(db,documents,services){
     t.verdict=record.verdict=skip?'skipped':'pending'
     write.run(t.id,JSON.stringify(record))
   }
-  return {capture,dispatch,delivery,checklist,implementation,setSkipped}
+  return {capture,dispatch,delivery,checklist,implementation,setSkipped,requireSameReview}
 }

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {join} from 'node:path'
 import {workspace} from './workspace.mjs'
+import {caseFixture,newPath} from './case-fixture.mjs'
+import {repairFixture} from './quality-fixture.mjs'
 
 const remove=(w,ids,extra={})=>w.send('tasks.manage',{path:w.a,operation:'delete',ids,...extra})
 const confirm=(w,ids,preview)=>remove(w,ids,{token:preview.token,confirmed:true})
@@ -186,4 +188,53 @@ test('deleting a task removes private evidence, memory, drafts and pending propo
     assert.deepEqual((await send('context.candidates')).items.map(i=>i.id),[approved.id])
     assert.equal((await send('context.get')).entries[0].origin.taskId,id)
   }finally{db.close()}
+})
+
+test('a test-first deletion previews the shared receipt once, expires on new events and preserves project files and policy',async t=>{
+  const w=await caseFixture(t,{art:true})
+  const done=await w.until((await w.approve()).runId)
+  assert.equal(done.phase,'awaiting_review')
+  const paths=[newPath,newPath+'.meta']
+  const files=[w.read(),...paths.map(p=>w.read(p))]
+  const ids=[done.writerId]
+  const preview=await remove(w,ids)
+  assert.deepEqual(listed(preview),[done.writerId,done.newTaskId].sort())
+  assert.equal(preview.corrections,1)
+  const all=await remove(w,[w.id])
+  assert.equal(all.corrections,1)
+  assert.ok(all.items.some(t=>t.id===done.newTaskId))
+  using db=new DatabaseSync(join(w.profile,'studio.sqlite'))
+  db.prepare('UPDATE correction_events SET at=at+1 WHERE runId=? AND seq=1').run(done.runId)
+  await assert.rejects(confirm(w,ids,preview),/变更/)
+  const settings=await w.send('correction.configure',{feature:'repair',enabled:false,revision:0})
+  const final=await remove(w,ids)
+  await confirm(w,ids,final)
+  for(const table of ['correction_plans','correction_runs','correction_events'])
+    assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0)
+  assert.equal((await w.get()).correction,undefined)
+  assert.deepEqual((await w.send('state')).correctionSettings,settings)
+  assert.deepEqual([w.read(),...paths.map(p=>w.read(p))],files)
+  for(const task of w.task.dispatch.tasks)assert.equal((await w.send('detail',{id:task.id})).status,'done')
+})
+
+test('the receipt still binds source, successor and writer if task links from an earlier service are missing',async t=>{
+  const w=await repairFixture(t)
+  const done=await w.until((await w.approve()).runId)
+  assert.equal(done.phase,'awaiting_review')
+  using db=new DatabaseSync(join(w.profile,'studio.sqlite'))
+  const pair=[done.writerId,done.newTaskId]
+  for(const id of pair){
+    const task={id,path:w.path,status:'done',created:1,role:id===done.writerId?'code':'lead',prompt:'旧交付'}
+    db.prepare('UPDATE tasks SET body=? WHERE id=?').run(JSON.stringify(task),id)
+    db.prepare('DELETE FROM acceptance WHERE task=?').run(id)
+  }
+  const all=await remove(w,[w.id])
+  for(const id of pair){
+    assert.ok(listed(all).includes(id))
+    assert.deepEqual(listed(await remove(w,[id])),pair.toSorted())
+  }
+  assert.equal(all.corrections,1)
+  await confirm(w,[w.id],all)
+  assert.equal(db.prepare('SELECT count(*) n FROM correction_runs').get().n,0)
+  assert.equal(db.prepare('SELECT count(*) n FROM tasks WHERE project=?').get(w.path).n,0)
 })

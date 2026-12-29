@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {repairFixture} from './quality-fixture.mjs'
 import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
@@ -232,4 +233,33 @@ test('a historical accepted plan retains the human record but no review or re-su
     revision:live.agents.lead.revision,contextToken:live.context.token,confirmed:true}))
   await assert.rejects(w.review(next.id),/基线|证据不足|不满足开发验收/)
   assert.equal(lookup.get(first.id).body,oldReview)
+})
+
+test('repair records one ordinary worker baseline and final scan even when the proposal is refused',async t=>{
+  for(const denied of [false,true]){
+    const w=await repairFixture(t,denied?{propose:async()=>({result:'{"original":"clicks","replacement":"Exit()"}'})}:{})
+    const run=await w.until((await w.approve()).runId)
+    assert.equal(run.phase,denied?'blocked':'awaiting_review')
+    const db=new DatabaseSync(join(w.profile,'studio.sqlite'),{readOnly:true})
+    try{
+      const entries=db.prepare('SELECT task,baseline,result FROM implementation_runs').all()
+      assert.equal(entries.length,2)
+      const item=entries.find(e=>e.task===run.writerId)
+      const before=JSON.parse(item.baseline),after=JSON.parse(item.result)
+      assert.equal(before.batchId,run.newTaskId)
+      assert.equal(before.role,'code')
+      assert.equal(after.beforeFingerprint,before.fingerprint)
+      assert.equal(after.changes.length,denied?0:1)
+      assert.equal(after.gaps.length===0,!denied)
+      assert.equal(denied,w.read()===w.original)
+      const child=await w.send('detail',{id:run.writerId})
+      assert.equal(child.profile.access,'write')
+      assert.ok(!child.fullAccess)
+      assert.equal(child.status,denied?'failed':'done')
+      const events=db.prepare('SELECT state FROM correction_events WHERE runId=? ORDER BY seq').all(run.runId).map(e=>e.state)
+      assert.ok(events.indexOf('reproduced')>=0&&events.indexOf('linked')>events.indexOf('reproduced'))
+      assert.equal(events.filter(s=>s==='written').length,denied?0:1)
+      if(!denied)assert.ok(events.indexOf('summarized')>events.indexOf('written')&&events.indexOf('attached')>events.indexOf('summarized'))
+    }finally{db.close()}
+  }
 })
