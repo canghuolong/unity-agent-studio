@@ -44,11 +44,13 @@ function scriptFor({goal,changes}){
 function report(scope,runs,env){
   const hit=runs.find(f=>f.valid&&key(f.editor)===key(scope))
   const prior=runs.some(f=>f.editor&&f.editor.mode===scope.mode&&f.editor.filter===scope.filter)
-  const imported=runs.findLast(f=>!f.editor)
+  const imported=runs.some(f=>!f.editor)
+  // A newer XML import cannot supersede a failure. Only live evidence can.
+  const failedImport=runs.findLast(f=>!f.editor&&f.summary?.failed)
   const status=!hit?prior?'stale':imported?'imported':'missing':
     hit.detached||env.version&&hit.editor.version!==env.version?'stale':
     hit.summary.failed?'failed':!hit.summary.passedAll?'incomplete':
-    imported?.summary?.failed&&(!imported.at||hit.editor.at<=imported.at)?'imported':'passed'
+    failedImport&&(!failedImport.at||hit.editor.at<=failedImport.at)?'imported':'passed'
   const catalog=env.cases.filter(c=>c.mode===scope.mode)
   // Pipeline's TestName filter is a case-insensitive literal substring. The
   // existing verification command does not opt in to explicit tests.

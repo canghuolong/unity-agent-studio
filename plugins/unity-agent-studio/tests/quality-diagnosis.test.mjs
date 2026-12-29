@@ -432,3 +432,20 @@ test('known existing cases only need another run even when Git prevents a write 
   assert.equal(plan.action,'retest')
   assert.deepEqual(plan.scope.files,[])
 })
+
+test('a later passing XML cannot hide the retest required by a failed import',async t=>{
+  const w=await recorded(t,{failed:false})
+  await w.send('acceptance.attach',{id:w.id,version:(await w.get()).version,...nunit(true)})
+  assert.equal((await w.preview()).retest?.ready,true)
+  // Use a distinct import rather than reattaching the original editor report.
+  const xml=Buffer.from(nunit(false).base64,'base64').toString().replace('<test-run ','<test-run id="another-run" ')
+  const r=await w.send('acceptance.attach',{id:w.id,version:(await w.get()).version,kind:'nunit',
+    base64:Buffer.from(xml).toString('base64')})
+  assert.equal(r.assessment.eligible,false)
+  assert.equal(r.assessment.tests.status,'failed')
+  const plan=await w.preview()
+  assert.equal(plan.action,'retest')
+  assert.equal(plan.scope.tests[0].status,'imported')
+  assert.equal(plan.retest?.ready,true)
+  assert.deepEqual(plan.retest.tests,[scope])
+})
