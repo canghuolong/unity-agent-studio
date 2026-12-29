@@ -1,6 +1,6 @@
 // Shared by the review form and the server. Text can flag an inconsistent
 // proposal, but cannot authorize a writer, invent a scope or count a test.
-import {goalKinds,nameOf,targetActions} from './dispatch.mjs'
+import {accessChoices,goalKinds,nameOf,outputTypes,targetActions} from './dispatch.mjs'
 
 const writeBan=/(?:不(?:得|要|可|允许|能)?|禁止|严禁|无需|避免|勿)\s*(?:实际|直接|对项目进行)?(?:写入|写文件|改动|修改|更改|变更)(?:任何)?(?:项目|工程|源|实际)?(?:文件|代码|项目|工程)?[ \t]*(?:$|[\n，。；,;.、]|或)|\b(?:read.only|do not (?:write|modify|edit))\b/i
 const advice=/(?:只|仅)(?:需|需要|做|要|给出?|提供|输出|提出|编写|提交|交付|生成|出|列出)?(?:分析|梳理|讨论|建议|咨询|[^\n，。；]{0,18}(?:清单|方案|计划|报告|思路|补丁))|(?:咨询|方案|建议|分析)\s*(?:即可|就行)|\b(?:analysis|plan|proposal) only\b/i
@@ -13,13 +13,45 @@ const positive=text=>text.replace(/(?:不要|禁止|无需|不得|不必|不能|
 // Producer guidance appended below the request describes the specialist or
 // the planning step. It must not change the user's requested deliverable.
 const requestOf=text=>String(text||'').split(/\n(?:本次专业方向 · |参考场景 · |规划时保留负责实际修改的成员|先明确需求边界、|按需求选择必要角色)/,1)[0].trim()
+const publication=/(?:写入|录入|添加到|新增到|保存到|存入|导入|收录到|补充到|同步到|更新|补充|新增|维护)[^，。；\n]{0,18}(?:项目资料|知识库|知识条目)|(?:项目资料|知识库|知识条目)[^，。；\n]{0,16}(?:写入|录入|新增|入库|导入|收录)|(?:知识|文档|资料).{0,12}入库/
+const nomination=/(?:提交|提名|提出|生成|创建|新增|添加|提为).{0,8}知识候选/
+const forbidden=/(?:禁止|不要|不得|不能|不允许|无需|不必|不)(?:实际|直接|自动)?(?:写入|导入|录入|修改|变更|提交|创建|新增|更新|入库)[^，。；\n]{0,12}(?:知识库|项目资料|知识条目)|(?:禁止|不要|不得|无需|不)入库/
+const noCandidate=/(?:禁止|不要|不得|不能|不允许|无需|不必|不)(?:提交|提名|提出|生成|创建|新增|添加|提为).{0,8}知识候选/
+const noFiles=/(?:禁止|不要|不得|不能|不允许|无需|不必|不)\s*(?:实际|直接)?(?:写入|改动|修改|变更|更改)\s*(?:任何)?(?:Unity\s*|项目|工程|源)?(?:文件|代码|脚本)/ig
+const readProject=/^(?:请|以|仅|使用|\s)*(?:只读项目|只读访问项目|只读模式)(?:权限)?[，。,、\s]*/
+const afterReview=/(?:批准|审核)(?:通过)?后(?:由工作台)?(?:才|再)?(?:入库|写入)/
+function knowledgeRequest(text){
+  const instruction=text.replace(noFiles,'').replace(readProject,'')
+    .replace(/(?:禁止|不得|不能|不要|不)(?:修改|覆盖|合并|删除|、|或)+(?:任何)?(?:已有|现有|原有)(?:条目|知识)/g,'')
+    .replace(/(?:重复|冲突|已有覆盖|证据不足)(?:的)?(?:内容|条目|主题)?不写入/g,'')
+  return afterReview.test(instruction)?
+    instruction.replace(/(?:禁止|不要|不得|不能|不允许|不)(?:直接|自行)(?:写入|修改)(?:项目)?(?:知识库|知识条目|资料)/g,''):instruction
+}
 const reportOnly=text=>writeBan.test(text)||!phased.test(text)&&
   (advice.test(text)||/^(?:请|帮我|麻烦|\s)*(?:分析|评估|咨询|解释|讨论|只读)/.test(text))
-export const explicitReadOnly=prompt=>reportOnly(requestOf(prompt))
+// Recognizing a workbench request can suggest a target. Only the reviewed
+// contract enables the proposal tool. It never enables a file writer.
+export function knowledgeIntent(prompt){
+  const text=knowledgeRequest(requestOf(prompt))
+  if(noCandidate.test(text)||reportOnly(text)||/^(?:请|帮我|麻烦|\s)*(?:如何|怎么|能否)|(?:建议|方案|计划|清单)[？?。]?$/.test(text))return
+  if(verification.test(text)&&!/(?:然后|并|后|再)(?:将|把)?.{0,20}(?:写入|提交|导入|录入|入库)/.test(text))return
+  if((publication.test(text)||nomination.test(text)&&afterReview.test(text))&&!forbidden.test(text))return 'knowledge'
+  if(nomination.test(text))return 'candidate'
+}
+function advisoryKnowledge(request){
+  if(!forbidden.test(request)&&!noCandidate.test(request))return false
+  const other=positive(request.replace(forbidden,'').replace(noCandidate,''))
+  return !implement.test(other)&&!remove.test(other)&&!phased.test(other)
+}
+export function explicitReadOnly(prompt){
+  const request=requestOf(prompt)
+  return !knowledgeIntent(request)&&(reportOnly(request)||advisoryKnowledge(request))
+}
 export function inferKind(prompt){
   const request=requestOf(prompt)
+  if(knowledgeIntent(request))return 'implementation'
   if(verification.test(request)&&!phased.test(request)&&!/(?:同时|且)(?:修复|修改|删除|实施|实现)/.test(request))return 'verification'
-  if(reportOnly(request))return 'report'
+  if(reportOnly(request)||advisoryKnowledge(request))return 'report'
   if(phased.test(request))return 'implementation'
   if(/^(?:请|帮我|先|想问|麻烦|\s)*(?:如何|怎么|能否|分析|评估|梳理|设计|讨论|给出|提供|列出|解释|咨询)|(?:方案|建议|分析|计划|清单)[？?。]?$/.test(request))return 'report'
   const intent=positive(request)
@@ -32,11 +64,49 @@ const list=(value,limit,label)=>{
   if(!Array.isArray(value)||value.length>limit)throw Error(label+'最多 '+limit+' 项')
   return value
 }
+export const hasFileChanges=goal=>goal.targets.some(t=>t.action!=='preserve')
+export const outputFor=(goal,role)=>goal?.outputs?.find(o=>o.role===role)
+export const onlyOutputs=goal=>!!goal?.outputs?.length&&!hasFileChanges(goal)
+
+// Older drafts have no outputs field. Suggest once in the review form,
+// without changing the saved request or undoing a user's explicit removal.
+export function suggestOutputs(goal,rows){
+  if(goal.kind!=='implementation'||goal.outputs!==undefined||hasFileChanges(goal))return goal
+  const type=knowledgeIntent(goal.original)
+  const owners=rows.filter(r=>r.kind==='implementation')
+  if(!type||owners.length!==1)return goal
+  const {role,criterion}=owners[0]
+  return {...goal,outputs:[{role,type,scope:criterion||'项目文档中的缺失知识',minimum:1}]}
+}
+
+export function assignment(row,agents,goal,safe=false){
+  const choices=accessChoices(agents[row.role]?.access)
+  const file=goal.kind==='implementation'&&goal.targets.some(t=>t.role===row.role&&t.action!=='preserve')
+  const kind=row.kind||((file||outputFor(goal,row.role))?'implementation':['test','review'].includes(row.role)?'verification':'report')
+  const read=choices.includes('read')?'read':'isolated'
+  const revoked=row.access!==undefined&&!choices.includes(row.access)
+  const access=kind!=='implementation'||!file||safe||revoked||explicitReadOnly(goal.original)||outputFor(goal,row.role)
+    ?read:row.access??choices[0]
+  return {task:'',criterion:'',dependsOn:[],...(row.role==='audio'&&{renderAudio:true}),...row,access,kind}
+}
+
+function checkedOutputs(outputs){
+  const seen=new Set()
+  return list(outputs,6,'非文件目标').map(item=>{
+    const {role,type,scope,minimum}=item||{}
+    if(!outputTypes.includes(type)||typeof role!=='string'||!role||seen.has(role)||
+      !field(scope,180)||!Number.isInteger(minimum)||minimum<1||minimum>3||
+      Object.keys(item).some(k=>!['role','type','scope','minimum'].includes(k)))
+      throw Error('非文件目标须指定唯一责任人、有效知识类型、1 至 180 字的主题范围和 1 至 3 条交付数量')
+    seen.add(role)
+    return {role,type,scope:scope.trim(),minimum}
+  })
+}
 export function draftGoal({prompt,criteria=[],goal,rows=[],role}){
   const inferred=inferKind(prompt)
   const proposed=goal?.kind??(rows.some(r=>r.kind==='implementation')?'implementation':inferred)
   if(!goalKinds.includes(proposed))throw Error('请选择有效的交付类型')
-  const kind=inferred==='implementation'||reportOnly(requestOf(prompt))?inferred:proposed
+  const kind=inferred==='implementation'||explicitReadOnly(prompt)?inferred:proposed
   const checks=[...new Set([...criteria,...list(goal?.criteria,10,'验收条件')])]
   if(checks.length>10||checks.some(c=>!field(c,180)))throw Error('验收条件最多 10 条，每条 1 至 180 字')
   const targets=kind==='implementation'?list(goal?.targets,256,'目标范围').map(t=>({
@@ -46,13 +116,15 @@ export function draftGoal({prompt,criteria=[],goal,rows=[],role}){
   if(targets.some(t=>typeof t.role!=='string'||typeof t.path!=='string'||typeof t.action!=='string'||t.absent!==undefined&&typeof t.absent!=='string'))
     throw Error('目标范围格式无效，请核对责任人、路径和变更方式')
   if(tests.some(t=>typeof t.mode!=='string'||typeof t.filter!=='string'))throw Error('必测项格式无效，请核对模式和筛选范围')
-  return {kind,original:prompt,criteria:checks,targets,tests}
+  const outputs=kind==='implementation'&&goal?.outputs!==undefined?checkedOutputs(goal.outputs):undefined
+  return {kind,original:prompt,criteria:checks,targets,tests,...(outputs&&{outputs})}
 }
 
 const excluded=/^(?:Library|Temp|Logs|obj|Builds?|UserSettings|node_modules|__pycache__)$|^(?:CON|PRN|AUX|NUL|COM\d|LPT\d)(?:\.|$)/i
-export function checkTargetPath(path){
+export function checkTargetPath(path,preserve=false){
   const parts=typeof path==='string'?path.replace(/^repo:/,'').split('/'):[]
-  if(!field(path,360)||!/^(?:(?:Assets|Packages|ProjectSettings)\/|(?:repo:)?(?:(?:Tools|docs)\/|README\.md$))/.test(path)||
+  const reference=preserve&&/^repo:.+\.(?:md|markdown)$/i.test(path)&&!parts.some(p=>/^(?:private|secrets?|credentials?)$/i.test(p))
+  if(!field(path,360)||!reference&&!/^(?:(?:Assets|Packages|ProjectSettings)\/|(?:repo:)?(?:(?:Tools|docs)\/|README\.md$))/.test(path)||
      parts.some(p=>!p||/^[. ]|[. ]$|[\\:*?"<>|]/.test(p)||excluded.test(p))||/\.log$/i.test(path))
     throw Error('请填写具体的 Unity 相对路径，仓库根工具或文档须用 repo:Tools/… 或 repo:docs/… 明确指定')
   return path
@@ -79,23 +151,51 @@ function checkRemoval(request,edits,targets){
     throw Error('请标明原始目标中要保留的共享文件或资源')
 }
 
+function checkOutputs(request,outputs,rows,edits){
+  const intent=knowledgeIntent(request)
+  if(!outputs.length){
+    if(intent)throw Error('请为项目知识添加非文件目标，明确责任人、主题和交付数量')
+    return
+  }
+  if(!intent)throw Error('非文件实施需要明确的知识入库或提交候选要求，不能替代文件实施')
+  if(!outputs.some(o=>o.type===intent)||intent==='candidate'&&outputs.some(o=>o.type==='knowledge'))
+    throw Error('请保留原始知识库入库或候选要求')
+  if(edits.length&&(readProject.test(request)||request.replace(noFiles,'')!==request))throw Error('原始要求禁止修改项目文件')
+  const positiveRequest=positive(knowledgeRequest(request))
+  if(!edits.length&&/(?:删除|移除|清除|开发|修改|调整|改动|新增|创建|添加|编辑|改造|写入).{0,32}(?:Assets\/|Packages\/|ProjectSettings\/|代码|脚本|组件|玩法|逻辑|功能|系统|场景|文件|模块|入口)|修复|重构|改代码|改项目|实现(?!知识|入库)|\b(?:fix|implement|refactor)\b/i.test(positiveRequest))
+    throw Error('知识目标不能代替项目变更，请保留文件目标和必测范围')
+  for(const {role,type} of outputs){
+    const row=rows.find(r=>r.role===role)
+    if(!row||row.kind!=='implementation')throw Error(nameOf(role)+' Agent · 非文件目标须指定清单中的实际实施角色')
+    if(edits.some(t=>t.role===role))throw Error(label(row)+'请将文件写入和知识交付分给不同成员')
+    if(row.access!=='read')throw Error(label(row)+'知识交付需要只读项目权限，条目由工作台审核后写入')
+    for(const text of [row.task,row.criterion,row.feedback||'']){
+      const instruction=knowledgeRequest(text)
+      if(reportOnly(instruction)||noCandidate.test(instruction)||type==='knowledge'&&forbidden.test(instruction))
+        throw Error(label(row)+'实施任务与知识目标冲突，请保留只读限制并核对交付要求')
+    }
+  }
+}
+
 export function validateGoal(goal,rows){
   const {original,kind,targets,tests,criteria}=goal
+  const outputs=checkedOutputs(goal.outputs)
   const request=requestOf(original)
   if(!goalKinds.includes(kind)||!request)throw Error('请确认原始目标和交付类型')
   if(kind!=='implementation'){
     if(inferKind(request)==='implementation')throw Error('原始目标要求实际实施，请恢复实施步骤和验证要求')
     // A generic analysis prompt may be run under an explicitly approved
     // profile. An actual no-write instruction always takes precedence.
-    const restricted=writeBan.test(request)||advice.test(request)||/^只读/.test(request)||
+    const restricted=writeBan.test(request)||advice.test(request)||/^只读/.test(request)||advisoryKnowledge(request)||
       reportOnly(request)&&(remove.test(request)||implement.test(request))
     const writer=rows.find(row=>row.kind==='implementation'||restricted&&writable(row))
-    if(writer||targets.length)throw Error((writer?label(writer):'')+'方案或审查不能代替实施，请核对原始要求并使用只读权限')
+    if(writer||targets.length||outputs.length)throw Error((writer?label(writer):'')+'方案或审查不能代替实施，请核对原始要求并使用只读权限')
     return
   }
-  if(reportOnly(request))throw Error('原始要求限制为只读方案，请保留用户限制')
+  if(explicitReadOnly(request))throw Error('原始要求限制为只读方案，请保留用户限制')
   if(targets.some(t=>!rows.some(r=>r.role===t.role)))throw Error('目标文件的责任角色不在当前清单，请重新指定责任人')
   const edits=targets.filter(t=>t.action!=='preserve')
+  checkOutputs(request,outputs,rows,edits)
   const implementers=rows.filter(r=>r.kind==='implementation'||!r.kind&&edits.some(t=>t.role===r.role))
   if(!implementers.length){
     const candidate=rows.find(r=>edits.some(t=>t.role===r.role))||rows.find(writable)||rows[0]
@@ -104,18 +204,19 @@ export function validateGoal(goal,rows){
   const unassigned=rows.find(r=>writable(r)&&!implementers.includes(r)&&r.action!=='keep')
   if(unassigned)throw Error(label(unassigned)+'未分配实施范围，请改为只读或明确本次变更职责和路径')
   for(const row of implementers){
+    if(!row.criterion?.trim()&&!criteria.length)throw Error(label(row)+'请填写可核对的实施验收条件')
+    if(outputFor(goal,row.role))continue
     if(!writable(row))throw Error(label(row)+'实际实施需要本次批准的写入权限，请调整分工或重新审核权限')
     if(proposalOnly(row.task)||proposalOnly(row.criterion)||proposalOnly(row.feedback||''))
       throw Error(label(row)+'实施任务或验收标准只要求方案或禁止写入，请保留限制并另行安排实际实施步骤')
     if(!edits.some(t=>t.role===row.role))throw Error(label(row)+'请明确目标文件范围和预期新增、修改或删除操作')
-    if(!row.criterion?.trim()&&!criteria.length)throw Error(label(row)+'请填写可核对的实施验收条件')
   }
   const paths=new Map()
   for(const target of targets){
     const {role,path,action,absent}=target
     const row=rows.find(r=>r.role===role)
     if(!targetActions.includes(action))throw Error(label(row)+'请选择目标文件的变更方式')
-    try{checkTargetPath(path)}catch(e){throw Error(label(row)+e.message)}
+    try{checkTargetPath(path,action==='preserve')}catch(e){throw Error(label(row)+e.message)}
     const key=path.toLowerCase()
     for(const [other,prior] of paths){
       if(other===key||prior==='delete'&&key.startsWith(other+'/')||action==='delete'&&other.startsWith(key+'/'))
@@ -129,10 +230,10 @@ export function validateGoal(goal,rows){
     if(row.access==='write'&&!(audio?/^Assets\/.+\.wav(?:\.meta)?$/i:source).test(path))
       throw Error(label(row)+'普通写入不能覆盖 '+path+'，请核实具体源码范围或改派给已获相应权限的角色')
   }
-  if(edits.every(t=>document.test(t.path))&&!/文档|说明书|README|\.md\b|\.txt\b/i.test(request))
+  if(edits.length&&edits.every(t=>document.test(t.path))&&!/文档|说明书|README|\.md\b|\.txt\b/i.test(request))
     throw Error('仅修改文档无法完成实施目标，请核对目标文件范围')
-  if(remove.test(positive(request)))checkRemoval(request,edits,targets)
-  if(!tests.length)throw Error('实施任务须明确 Unity 必测模式与筛选范围，请添加必测项')
+  if(remove.test(positive(outputs.length?knowledgeRequest(request):request)))checkRemoval(request,edits,targets)
+  if(edits.length&&!tests.length)throw Error('文件实施须明确 Unity 必测模式与筛选范围，请添加必测项')
   for(const mode of ['PlayMode','EditMode']){
     const named=new RegExp('(?:必须|必测|要求|至少|运行|执行|通过).{0,20}'+mode+'|'+mode+'.{0,12}(?:必测|必须|全部通过)','i')
     if([request,...criteria,...rows.map(r=>r.criterion)].some(c=>named.test(c))&&!tests.some(t=>t.mode===mode.toLowerCase()))
@@ -153,6 +254,11 @@ export function validateGoal(goal,rows){
 export function validateOriginal(goal,original){
   if(!original)return
   if(original.kind==='implementation'&&goal.kind!=='implementation')throw Error('原始目标要求实际实施，不能改为方案或咨询')
+  for(const item of original.outputs||[]){
+    const current=outputFor(goal,item.role)
+    if(!current||current.type!==item.type||current.scope!==item.scope||current.minimum<item.minimum)
+      throw Error('请保留原始非文件目标、责任人和最低数量 · '+item.scope)
+  }
   for(const need of original.tests){
     if(!goal.tests.some(t=>t.mode===need.mode&&t.filter===need.filter))
       throw Error('缺少原始必测项 · '+need.mode+' · '+(need.filter||'全部用例'))

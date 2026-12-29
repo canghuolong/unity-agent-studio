@@ -147,6 +147,8 @@ function Decision({item,doc,dirty,go,done,Sheet}){
     <label>候选标题<input value={title} maxLength={80} onChange={e=>name(e.target.value)}/></label>
     <label>候选正文<textarea rows="4" value={body} maxLength={4000} onChange={e=>content(e.target.value)}/></label>
     <div className="wf-evidence"><strong>提议证据</strong><p>{item.evidence}</p></div>
+    {!!item.sources?.length&&<div className="wf-evidence"><strong>入库时关联的 Markdown 引用</strong>
+      {item.sources.map(source=><p key={source}>{source}</p>)}</div>}
     <RoleScope value={roles} change={setRoles}/>
     <input aria-label="审核说明" placeholder="审核说明（可选）" value={note} maxLength={500} onChange={e=>comment(e.target.value)}/>
     {dirty&&<p className="warning">知识库还有草稿，请先保存或撤销再批准。</p>}

@@ -130,9 +130,13 @@ export function createHandoff({deliveries,review,inputs=[],prior,selection,attac
       value.result=full.text
       value.sources=sources(role,child.result,full.ref.inline,add)
     }
-    const {automated,tracked,files,stale,verdict,legacy}=record(child)
+    const {automated,tracked,files,stale,verdict,legacy,assessment}=record(child)
     const proof=value.evidence={...automated,stale,verdict,legacy,tracked:tracked.map(({path,hash})=>({path,hash})),
       attachments:attachments(child,files,role)}
+    // An assessment can cover the entire team. Respect the dependency
+    // boundary and keep the project document and other members private.
+    const output=attached&&assessment?.outputs?.find(o=>o.taskId===child.id)
+    if(output)proof.knowledge={type:output.type,items:output.items.map(({id,status})=>({id,status}))}
     if(attached&&child.writable){
       for(const [i,f] of tracked.entries()){
         if(stale.includes(f.path))continue

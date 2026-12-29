@@ -203,7 +203,7 @@ export function createAcceptance(db,documents,services){
   const attach=db.prepare('INSERT INTO review_files VALUES(?,?,?)')
   const detach=db.prepare('DELETE FROM review_files WHERE id=? AND task=?')
   const lookupFile=db.prepare('SELECT content FROM review_files WHERE id=? AND task=?')
-  const implementation=implementationLog(db)
+  const implementation=implementationLog(db,services?.inbox)
   const recordFor=id=>JSON.parse(lookup.get(id)?.body||'null')
   function requireSameReview(t,info){
     const original=recordFor(t.id),next=reviewBasis(t,info)
@@ -220,13 +220,14 @@ export function createAcceptance(db,documents,services){
     return [...(record.removedTests||[]).map(f=>({...f,taskId,detached:true})),...current]
   }
   function assess(t,state,scans,read=implementation.read){
-    const a=assessDevelopment(t,state,{detail:services?.detail,versions:services?.versions,read,recordFor,proofs,scans,
+    const a=assessDevelopment(t,state,{detail:services?.detail,versions:services?.versions,read,recordFor,proofs,scans,inbox:services?.inbox,
       correction:(writer,after)=>assessRepair(db,writer,after)})
     if(!a)return state
     state.assessment=a
     if(state.delivery){
       const {status,total,gaps}=a.tests
-      state.delivery.unity=status==='passed'?
+      state.delivery.unity=status==='not-required'?
+        {status:'not-required',label:'无需 Unity 实测',reason:'按工作台记录和知识库读回结果核对。'}:status==='passed'?
         {status:'recorded',label:'当前版本必测已通过',reason:'已核对同一版本及范围的 '+total+' 项 Unity 测试。资源绑定等条件需人工核实。'}:
         {status:status==='failed'?'failed':'required',label:status==='failed'?'Unity 测试失败':'Unity 必测待验证',
           reason:gaps.join('，')||a.next}

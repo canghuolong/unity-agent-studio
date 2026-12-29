@@ -47,14 +47,25 @@ export function FileChanges({changes}){
   </details>
 }
 
-function DevelopmentReview({assessment,children}){
+function DevelopmentReview({assessment,children,go}){
   const {goal,outcome,gaps,next,changes,tests,fingerprint,eligible}=assessment
+  const knowledgeOnly=tests?.status==='not-required'
+  const awaiting=knowledgeOnly&&assessment.outputs?.some(o=>o.pending)&&!assessment.outputs.some(o=>o.blocked)
   return <section className="rv-assessment" aria-label="开发验收">
-    <h3 className={eligible?'':'warning'}>{outcome}</h3>
+    <h3 className={eligible||awaiting?'':'warning'}>{outcome}</h3>
     <GoalScope goal={goal}/>
-    {fingerprint&&<small>变更指纹 · {fingerprint}</small>}
+    {fingerprint&&<small>{knowledgeOnly?'交付指纹':'变更指纹'} · {fingerprint}</small>}
     {!!changes?.length&&<FileChanges changes={changes}/>}
-    {tests&&<TestRuns tests={tests}/>}
+    {assessment.outputs?.map(output=><div key={output.role}>
+      {(!knowledgeOnly||assessment.outputs.length>1)&&<strong>{nameOf(output.role)} · {output.outcome}</strong>}
+      <ul>{output.items.map(item=><li key={item.id}>
+        {item.title} · {{pending:'待审核',approved:'已入库',stale:'需复验',rejected:'已驳回'}[item.status]}
+        <small>条目 ID · {item.id}</small>
+        {item.sources?.map(source=><small key={source}>{source}</small>)}
+        {go&&item.status==='pending'&&<button className="link" onClick={()=>go('inbox',item.id)}>查看知识审核</button>}
+      </li>)}</ul>
+    </div>)}
+    {tests&&!knowledgeOnly&&<TestRuns tests={tests}/>}
     {!!gaps?.length&&<div className="rv-gaps"><strong>缺口</strong>
       <ul>{gaps.map((gap,i)=><li key={i}>{gap}</li>)}</ul>
     </div>}
@@ -204,6 +215,7 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
   // The server includes retained failures, matching retests and linked members.
   // An individual attachment may belong to an older run.
   const blocked=record?.assessment&&!record.assessment.eligible
+  const noTests=record?.assessment?.tests.status==='not-required'
   const failedTests=record?.assessment?record.assessment.tests?.status==='failed':
     record?.files.some(f=>f.summary&&!f.summary.passedAll)
   useEffect(()=>{
@@ -304,8 +316,8 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
         <button className="link" disabled={busy} onClick={()=>run('report')}><Download/>导出报告</button>
       </div>
     </div>
-    {record.assessment&&<DevelopmentReview assessment={record.assessment}>
-      {visible&&task.path&&task.status==='done'&&<Correction key={task.id} task={task} record={record} retest={retest} go={go}
+    {record.assessment&&<DevelopmentReview assessment={record.assessment} go={go}>
+      {visible&&task.path&&task.status==='done'&&!noTests&&<Correction key={task.id} task={task} record={record} retest={retest} go={go}
         settingsRevision={data?.correctionSettings?.revision} disabled={busy||conflict}/>}
     </DevelopmentReview>}
     {!!record.dispatchIssues?.length&&<div className="notice warning" role="alert"><TriangleAlert/><span>以下派发任务需处理，暂时无法确认通过。{record.dispatchIssues.join(' / ')}</span></div>}
@@ -316,17 +328,17 @@ function ReviewEditor({launch,task,output,visible,observe,Sheet,changed,retry,ed
       :<ReviewMedia task={task} key={mediaRevision}/>)}
     {data&&<ReviewMemory key={'memory-'+record.version} task={task} record={record} go={go}/>}
     <Facts task={task} Sheet={Sheet} record={record}/>
-    {data&&task.path&&<EditorVerification key={task.id} task={task} record={record} share={share} unity={data.unity}
+    {data&&task.path&&!noTests&&<EditorVerification key={task.id} task={task} record={record} share={share} unity={data.unity}
       disabled={attachmentsDisabled} flushDraft={editor.flush} refresh={()=>run('get')}/>}
     <div className="between wf-files-title">
       <strong>验收附件 · {record.files.length} / {attachmentLimit}</strong>
       <div className="wf-actions">
         <label className="wf-upload"><Camera/>添加截图<input type="file" aria-label="添加截图" accept="image/png,image/jpeg" disabled={attachmentsDisabled} onChange={e=>attach(e,'image')}/></label>
-        <label className="wf-upload"><FileCheck2/>导入测试 XML<input type="file" aria-label="导入测试 XML" accept=".xml" disabled={attachmentsDisabled} onChange={e=>attach(e,'nunit')}/></label>
+        {!noTests&&<label className="wf-upload"><FileCheck2/>导入测试 XML<input type="file" aria-label="导入测试 XML" accept=".xml" disabled={attachmentsDisabled} onChange={e=>attach(e,'nunit')}/></label>}
       </div>
     </div>
-    <small>截图过大时保存压缩预览。支持 170 KiB 内的 Unity Test Runner / NUnit 3 报告。更换附件后需重新验收。</small>
-    {task.goal?.kind==='implementation'&&<small className="rv-reference">手动导入的 XML 仅供参考。请通过上方「Unity 编辑器验证」补齐必测项。移除附件会保留测试记录。</small>}
+    <small>截图过大时保存压缩预览。{!noTests&&'支持 170 KiB 内的 Unity Test Runner / NUnit 3 报告。'}更换附件后需重新验收。</small>
+    {task.goal?.kind==='implementation'&&!noTests&&<small className="rv-reference">手动导入的 XML 仅供参考。请通过上方「Unity 编辑器验证」补齐必测项。移除附件会保留测试记录。</small>}
     {(task.dispatched||task.dispatch?.approvedAt)&&<label className="dp-share">
       <input type="checkbox" aria-label="共享新附件" checked={share} disabled={busy} onChange={e=>allowShare(e.target.checked)}/>
       允许主控和直接依赖本任务的 Agent 在后续汇总或执行时读取新添加的附件

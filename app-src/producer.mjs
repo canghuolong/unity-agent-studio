@@ -1,5 +1,5 @@
 import {gameWorkflows} from '../plugins/unity-agent-studio/lib/game-workflows.mjs'
-import {inferKind} from '../plugins/unity-agent-studio/lib/goals.mjs'
+import {inferKind,knowledgeIntent} from '../plugins/unity-agent-studio/lib/goals.mjs'
 import {specialties,matchSpecialties} from './specialties.mjs'
 import {tuningSpec} from './tuning.mjs'
 
@@ -99,20 +99,25 @@ export function recommend({goal='',mode='auto',scene,specialty,tuning},attached)
   const active=mode==='auto'?auto:mode
   // Classify the user's request before appending any planning or role advice.
   const kind=inferKind(request)
+  const knowledge=knowledgeIntent(request)
+  const knowledgeBrief='通过工作台提交知识候选，列明主题、依据和来源。'+
+    (knowledge==='candidate'?'本次只交付候选。':'用户审核后入库，按实际交付核对条目。')
+  const knowledgeCriteria=knowledge&&['知识候选已查重，正文、依据及来源可核对。',
+    knowledge==='candidate'?'逐条列明已提交的候选和未覆盖的主题。':'逐条读回已批准的知识并核对 ID 和引用，原有条目保持不变。']
   const base={active,scene:match,matches,error,original:request,kind}
   if(active==='quick'){
     const specific=soundOnly?matchSpecialties(intent,'audio')[0]:numeric?byId('gameplay'):direction
     const person=byId(specialty)||byId(selected?.direction)||specific||byId(match?.direction)||byId('technical')
-    const brief=card?'先定位实际读取位置，给出单项改动与回退步骤。':person.brief
+    const brief=knowledge?'盘点项目文档，标明重复、冲突和缺失主题。':card?'先定位实际读取位置，给出单项改动与回退步骤。':person.brief
     const prompt=[request,'本次专业方向 · '+person.name,brief,
-      kind==='implementation'?'在批准范围内实际修改项目，逐项报告变更和必测结果。':'仅处理本次目标，列出验证依据和未实测项。'].join('\n')
-    return {...base,route:person.role,person,brief,prompt,calls:1,criteria:card?.criteria||person.criteria,
+      knowledge?knowledgeBrief:kind==='implementation'?'在批准范围内实际修改项目，逐项报告变更和必测结果。':'仅处理本次目标，列出验证依据和未实测项。'].join('\n')
+    return {...base,route:person.role,person,brief,prompt,calls:1,criteria:knowledgeCriteria||card?.criteria||person.criteria,
       reason:specialty?'按指定方向处理，保留当前角色配置。':card||numeric?'单项调参，先核对目标值和回退方法。':
         match||direction?'由「'+person.name+'」处理本次需求，核对交付和验证依据。':'没有明确匹配，建议先核对技术约束，也可指定其他方向。'}
   }
   const fits=request.length<=300&&!/[\x00-\x1f\x7f\u2028\u2029]/.test(request)
   const conflict=example?.tasks.some(t=>excludesRole(t.role,negative.join('，')))
-  if(active==='standard'&&example&&attached&&fits&&!conflict){
+  if(!knowledge&&active==='standard'&&example&&attached&&fits&&!conflict){
     return {...base,route:'workflow',workflow:example,prompt:request,calls:example.tasks.length+1,
       reason:'匹配「'+example.name+'」模板，直接生成可编辑的待审核清单。'}
   }
@@ -124,10 +129,10 @@ export function recommend({goal='',mode='auto',scene,specialty,tuning},attached)
     !attached?'独立空间不能套用项目模板，建议主控先拆解。':
     '模板只接收 300 字内的单行目标，改用主控拆解以保留原文。'
   const prompt=[request,conflict?'遵守上述排除要求，不安排对应工作。':example?'参考场景 · '+example.name:'',
-    kind==='implementation'?'规划时保留负责实际修改的成员，明确文件目标、验收条件、必测范围与回退方式。':
+    knowledge?'按需求选择必要角色，明确非文件目标的范围和验收条件。'+knowledgeBrief:kind==='implementation'?'规划时保留负责实际修改的成员，明确文件目标、验收条件、必测范围与回退方式。':
     full?'先明确需求边界、分工、依赖和验收标准，保留本次交付类型及限制。':
       '按需求选择必要角色，一般安排 2 至 4 人，给出交付物、依赖和关键验收条件。'].filter(Boolean).join('\n')
-  return {...base,route:'plan',reason,prompt,criteria:card?.criteria||[
+  return {...base,route:'plan',reason,prompt,criteria:knowledgeCriteria||card?.criteria||[
     '交付与原目标和范围逐项对应，能定位实际结果或待完成项。',
     '说明关键行为的验证条件、证据与未验证项。',
     ...(full?['核对跨角色接入、回归风险和回退方式。']:[])

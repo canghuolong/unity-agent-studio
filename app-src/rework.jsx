@@ -6,6 +6,7 @@ import {DeliverySummary,FinalVersions} from './delivery'
 import {stopSounds} from './sound'
 import {DraftStatus,openDraft,useDraft} from './drafts'
 import {accessChoices,nameOf,reworkInputs} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
+import {outputFor} from '../plugins/unity-agent-studio/lib/goals.mjs'
 import {GoalSummary} from './goal'
 
 const labels={read:'只读项目',write:'项目写入',full:'完全权限',isolated:'独立目录'}
@@ -128,7 +129,8 @@ function initialRework({task,data,history,draft,source,linked}){
     const role=row.role,agent=data.agents[role],retry=row.status!=='done'
     const item=draft?.items?.[i],suggest=item?.status&&item.status!=='pass'
     const chosen=history.selection?.picks.find(p=>p.role===role)
-    const full=!retry&&agent?.access==='full'&&(task.goal?.kind!=='implementation'||row.access==='full')
+    const full=!retry&&agent?.access==='full'&&row.kind==='implementation'&&row.access==='full'&&
+      task.goal?.targets.some(t=>t.role===role&&t.action!=='preserve')
     const r={role,action:'keep',sourceId:chosen?.taskId||row.id,feedback:'',
       access:agent?.access==='isolated'?'isolated':full?'full':'read',
       ...(role==='audio'&&{renderAudio:true,clipIndex:String(chosen?.clipIndex??''),refineOnly:false})}
@@ -241,7 +243,8 @@ function ReworkForm(props){
             {!sources.some(([id])=>id===row.id)&&<option value={row.id}>本轮未交付</option>}
             {sources.map(([id,v])=><option key={id} value={id}>第 {v.edition} 版 · {id.slice(0,6)}</option>)}
           </select>}
-          {r.action!=='keep'&&<select className="wf-select" aria-label={title+'本轮权限'} value={r.access} onChange={e=>patch(role,{access:e.target.value})}>
+          {r.action!=='keep'&&<select className="wf-select" aria-label={title+'本轮权限'} value={r.access}
+            disabled={!!outputFor(task.goal,role)&&r.access==='read'} onChange={e=>patch(role,{access:e.target.value})}>
             {accessChoices(data.agents[role]?.access).map(k=><option key={k} value={k}>{!task.path&&k==='read'?'独立目录':labels[k]}</option>)}
           </select>}
         </div>

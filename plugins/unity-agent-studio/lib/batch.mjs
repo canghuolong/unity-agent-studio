@@ -34,6 +34,7 @@ export async function runBatch(root,children,settings,{running,parallelEnabled,v
     }
     row.status=child.status
     if(child.outcome)Object.assign(row,{outcome:child.outcome,blocked:child.blocked})
+    if(child.pendingApproval)row.pendingApproval=true
     if(child.profile)row.executedAccess=child.profile.access
     if(child.conflicts?.length)row.conflicts=child.conflicts
     if(child.error)row.error=child.error

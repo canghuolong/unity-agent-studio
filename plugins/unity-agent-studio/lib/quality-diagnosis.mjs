@@ -227,6 +227,7 @@ export async function previewCorrection(p,{read,inspect,editor,pending,busy,bind
   const initial=read()
   const {record}=initial
   if(!record.assessment||record.assessment.goal.kind!=='implementation')throw Error('仅支持开发验收的诊断')
+  if(record.assessment.tests.status==='not-required')throw Error('纯知识交付无需 Unity 诊断，请核对候选和入库记录')
   validate(p,record.assessment.goal)
   const signature=({task,record,latestId,canWrite,authority})=>hash([task.dispatch?.version,latestId,canWrite,authority,record.version,
     record.selection?.hash,record.delivery?.confirmed,record.assessment])

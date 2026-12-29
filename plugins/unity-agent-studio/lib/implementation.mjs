@@ -4,7 +4,7 @@ import {closeSync,constants,fstatSync,fsyncSync,lstatSync,openSync,opendirSync,r
 import {isUtf8} from 'node:buffer'
 import {basename,dirname,isAbsolute,join,relative} from 'node:path'
 import {digest} from './evidence.mjs'
-import {checkTargetPath} from './goals.mjs'
+import {checkTargetPath,outputFor} from './goals.mjs'
 
 const excluded=/^(?:Library|Temp|Logs?|Obj|Builds?|UserSettings|node_modules|__pycache__|MemoryCaptures)$/i
 const generated=/\.(?:log|tmp|cache|bak|swp|suo|user|sln|csproj)(?:\.meta)?$|~$/i
@@ -127,7 +127,7 @@ function scan(t,targets,expectedRoot){
   const ordinary=t.profile?.access==='write'||t.writable&&!t.fullAccess
   if(!project||!isAbsolute(project)||relative(project,realpathSync.native(project)))throw Error('项目路径无效或已变化')
   if(!stat(join(project,'Assets'))?.isDirectory())throw Error('Unity 项目的 Assets 目录已变化')
-  if(!targets.some(row=>row.action!=='preserve'))throw Error('没有本角色的实施目标')
+  if(!targets.some(row=>row.action!=='preserve')&&!outputFor(t.goal,t.role))throw Error('没有本角色的实施目标')
   const repo=targets.some(row=>row.path.startsWith('repo:'))?repoRoot(project):null
   const rootId=signature(repo)
   if(expectedRoot!==undefined&&rootId!==expectedRoot)throw Error('Git 根目录已变化')
@@ -172,7 +172,7 @@ function scan(t,targets,expectedRoot){
   for(const row of targets){
     const {path}=row
     try{
-      checkTargetPath(path)
+      checkTargetPath(path,row.action==='preserve')
       visit(locate(path,project,repo),path,row,true)
       const pair=mate(path)
       if(pair)visit(locate(pair,project,repo),pair,row,false)

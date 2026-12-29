@@ -232,5 +232,5 @@ export function createContext(db, { overlay } = {}) {
     }
     return get(path)
   }
-  return {get,summary,save,preview,forTask}
+  return {get,summary,save,preview,forTask,snapshot:read}
 }

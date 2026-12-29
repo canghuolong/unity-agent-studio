@@ -8,7 +8,7 @@ import {Star,LibraryBig} from 'lucide-react'
 import {rpc,version} from './bridge'
 import {ReviewPanel,verdictNames,OutcomeLine,FileChanges} from './review'
 import {GoalSetup,GoalSummary,goalIssue,kindLabels} from './goal'
-import {explicitReadOnly,inferKind} from '../plugins/unity-agent-studio/lib/goals.mjs'
+import {explicitReadOnly,inferKind,knowledgeIntent,outputFor} from '../plugins/unity-agent-studio/lib/goals.mjs'
 import {Editions} from './rework'
 import {TaskSetup,InboxPage,Propose} from './workflow'
 import {AudioLines} from 'lucide-react'
@@ -441,12 +441,15 @@ function App(){
  const project=data.project,settings=data.agents?.[role],eligible=settings?.access==='write'
  const knowledgeIssue=data.context?.error||data.context?.issues?.[0]
  const single=!demo&&!team&&!planning&&!runOptions.visual
- const configuredFull=single&&settings?.access==='full'
- const fullAccess=configuredFull&&(grant===null?(!restricted[inputKey]&&!explicitReadOnly(draft)&&(!followId||!!detail.fullAccess)):grant)
- const write=fullAccess||(single&&eligible&&grant===true)
- const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
  const requested=runOptions.goal?.kind||inferKind(draft)
  const priorGoal=followId&&!detail.dispatched&&(detail.goal?.kind==='implementation'?detail.goal:detail.resumeGoal)
+ const knowledgeTask=single&&(knowledgeIntent(draft)||outputFor(runOptions.goal,role)||
+   requested==='implementation'&&outputFor(priorGoal,role))
+ const configuredFull=single&&!knowledgeTask&&settings?.access==='full'
+ const advisory=explicitReadOnly(draft)||requested==='verification'||runOptions.goal?.kind==='report'
+ const fullAccess=configuredFull&&(grant===null?(!restricted[inputKey]&&!advisory&&(!followId||!!detail.fullAccess)):grant)
+ const write=fullAccess||(single&&!knowledgeTask&&eligible&&grant===true)
+ const canWrite=fullAccess||(single&&eligible&&project?.git?.writable&&project?.forceText)
  const continuing=priorGoal&&!explicitReadOnly(draft)&&(write||planning||requested==='implementation')?priorGoal:null
  const savedGoal=continuing||runOptions.goal
  const goal=single||planning?{
@@ -454,7 +457,7 @@ function App(){
    original:continuing?.original||draft.trim(),
    criteria:continuing?[...new Set([...continuing.criteria,...runOptions.criteria||[]])]:runOptions.criteria??savedGoal?.criteria??[]
  }:undefined
- const goalProblem=single&&draft.trim()?goalIssue(goal,[{role,kind:goal.kind,task:draft,criterion:goal.criteria.join(' '),
+ const goalProblem=single&&draft.trim()?knowledgeTask&&!project?'知识交付需要连接项目。':goalIssue(goal,[{role,kind:goal.kind,task:draft,criterion:goal.criteria.join(' '),
    renderAudio:makeSound,access:fullAccess?'full':write?'write':settings?.access==='isolated'?'isolated':'read'}]):''
  const approvalKey=JSON.stringify([data.path,role,followId,settings?.revision,project?.git?.branch,fullAccess,write,team,planning,includeAudio,makeSound,!!runOptions.visual,runOptions.useMemory??data.memorySettings?.recall,draft,goal])
  const openProject=()=>{if(!demo){toggle(false);show('project')}}
@@ -525,9 +528,9 @@ function App(){
    {role==='audio'&&<button className={cls('option',makeSound&&'on')} aria-pressed={makeSound} onClick={()=>setSound(!makeSound)} title="控制本次是否启用工作台合成器，文件访问以权限标记为准"><AudioLines/>{makeSound?'生成 WAV':write?'不合成 WAV':'仅咨询'}</button>}
    <button aria-label="知识与验收" className={cls('option',Object.keys(runOptions).length&&'on')} onClick={()=>show('setup')}><ClipboardList/>知识与验收{currentPath&&settings?.access!=='isolated'&&!runOptions.independent&&(runOptions.useMemory??data.memorySettings?.recall)&&' · 记忆'}{runOptions.criteria?.length>0&&' · '+runOptions.criteria.length}{runOptions.learn&&<Check/>}{runOptions.visual&&(runOptions.independent?' · 双人审图':' · 已选图')}</button>
    {goal&&<button aria-label="交付要求" className={cls('option',(savedGoal||goal.kind==='implementation')&&'on')} disabled={sending} onClick={()=>show('goal')}>
-     <FileCode2/>交付要求 · {kindLabels[goal.kind]}{goal.kind==='implementation'&&' · '+goal.targets.length+' 个目标 / '+goal.tests.length+' 项必测'}</button>}
+     <FileCode2/>交付要求 · {kindLabels[goal.kind]}{goal.kind==='implementation'&&(goal.outputs?.length?' · '+goal.outputs.length+' 个非文件目标':' · '+goal.targets.length+' 个目标 / '+goal.tests.length+' 项必测')}</button>}
    {configuredFull&&<button className="option" onClick={()=>{keepReadOnly(fullAccess);allow(!fullAccess);fail('')}}>{fullAccess?'仅本次只读':'恢复完全权限'}</button>}
-   {eligible&&single&&<button className={cls('option',write&&'on')} onClick={()=>canWrite?allow(!write):openProject()} title={canWrite?'本次允许修改项目文件':project?.git?.reason||'请先连接 Unity 项目'}><FileCode2/>{write?'取消写入':canWrite?'允许写入':project?'查看写入条件':'连接项目'}</button>}
+   {eligible&&single&&!knowledgeTask&&<button className={cls('option',write&&'on')} onClick={()=>canWrite?allow(!write):openProject()} title={canWrite?'本次允许修改项目文件':project?.git?.reason||'请先连接 Unity 项目'}><FileCode2/>{write?'取消写入':canWrite?'允许写入':project?'查看写入条件':'连接项目'}</button>}
    </div><button className="primary send" title={data.platform==='darwin'?'⌘ + Enter':'Ctrl + Enter'} disabled={!draft.trim()||!!goalProblem||sending||savingParallel||!data.codex.available||!!data.issue||(write&&!canWrite)} onClick={()=>submit()}>{sending?'提交中':planning?'生成派发清单':'发送'}<ArrowUp size={16}/></button></div>
  </div>
  return <ProjectRoles.Provider value={roles}><div className={cls('app',dark&&'dark',drawer&&'expanded')}>

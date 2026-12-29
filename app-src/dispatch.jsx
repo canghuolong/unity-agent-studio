@@ -1,7 +1,7 @@
 import React,{useState as use} from 'react'
 import {ArrowUpRight,Check,GitFork,Plus,RefreshCw,Save,Send,TriangleAlert,X} from 'lucide-react'
 import {accessChoices,checkedTasks,nameOf,workerIds} from '../plugins/unity-agent-studio/lib/dispatch.mjs'
-import {draftGoal,explicitReadOnly,validateOriginal} from '../plugins/unity-agent-studio/lib/goals.mjs'
+import {assignment,draftGoal,outputFor,suggestOutputs,validateOriginal} from '../plugins/unity-agent-studio/lib/goals.mjs'
 import {GoalFields,GoalSummary,GoalType,cleanGoal,goalIssue,kindLabels} from './goal'
 import {promptTargets,taskLimit} from '../plugins/unity-agent-studio/lib/parallel.mjs'
 import {rpc} from './bridge'
@@ -13,13 +13,6 @@ const accessNames={full:'完全权限',write:'项目写入',read:'只读项目',
 const statusNames={running:'执行中',queued:'排队中',done:'已交付',failed:'执行失败',stopped:'已停止'}
 const decisions={pass:'建议通过',fail:'需修改',insufficient:'证据不足'}
 const accessLabel=(v,path)=>v==='read'&&!path?'独立目录':accessNames[v]
-const initial=(row,agents,safe,goal)=>{
-  const choices=accessChoices(agents[row.role]?.access)
-  const access=(safe||explicitReadOnly(goal.original))&&choices.includes('read')?'read':choices[0]
-  const responsible=goal.kind==='implementation'&&goal.targets.some(t=>t.role===row.role&&t.action!=='preserve')
-  const kind=responsible?'implementation':['test','review'].includes(row.role)?'verification':'report'
-  return {task:'',criterion:'',dependsOn:[],access,kind,...(row.role==='audio'&&{renderAudio:true}),...row}
-}
 function overlap(rows,data){
   if(!data.parallelFullAccess)return ''
   const targets=new Map()
@@ -49,7 +42,7 @@ function Overview({rows,path,Icon}){
   </section>
 }
 
-function Assignment({row,others,agents,project,path,patch,remove,Icon}){
+function Assignment({row,others,agents,project,path,patch,remove,Icon,output}){
   const {role,task,access,criterion,dependsOn}=row
   const name=nameOf(role),profile=agents[role]||{model:'已归档',revision:'—',access:'read'}
   const choices=accessChoices(profile.access)
@@ -58,14 +51,14 @@ function Assignment({row,others,agents,project,path,patch,remove,Icon}){
       <Icon role={role} size={16}/><strong>{name} Agent</strong>
       <small>{profile.model||'默认模型'} · 配置 v{profile.revision}</small>
       <GoalType label={name+'职责'} value={row.kind} change={kind=>patch({kind})}/>
-      <select className="wf-select" aria-label={name+'本次权限'} value={access} onChange={e=>patch({access:e.target.value})}>
+      <select className="wf-select" aria-label={name+'本次权限'} value={access} disabled={!!output} onChange={e=>patch({access:e.target.value})}>
         {!choices.includes(access)&&<option disabled value={access}>请重选权限</option>}
         {choices.map(item=><option key={item} value={item} disabled={item==='write'&&(!project?.git?.writable||!project?.forceText)}>{accessLabel(item,path)}</option>)}
       </select>
       <button className="icon" title={'移除'+name} aria-label={'移除'+name} onClick={remove}><X/></button>
     </div>
     <div className="dp-fields">
-      <label>任务内容<textarea id={'assignment-'+role} rows={2} placeholder="明确交付物和涉及的文件" aria-label={name+'任务内容'} value={task} maxLength={2000} onChange={e=>patch({task:e.target.value})}/></label>
+      <label>任务内容<textarea id={'assignment-'+role} rows={2} placeholder="明确交付物和范围" aria-label={name+'任务内容'} value={task} maxLength={2000} onChange={e=>patch({task:e.target.value})}/></label>
       <label>验收标准<input placeholder="一条可核验的标准" aria-label={name+'验收标准'} value={criterion} maxLength={160} onChange={e=>patch({criterion:e.target.value})}/></label>
     </div>
     <div className="dp-deps">
@@ -88,9 +81,9 @@ export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
   // read-only assignment into a full access assignment.
   const current={agents,branch:project?.git?.branch,token:data.context?.token}
   const [checked,keep]=use(()=>draft?.checked||current)
-  const goal=draft?.goal||task.goal||draftGoal({prompt:task.prompt,criteria:dispatch.criteria,rows:dispatch.tasks})
+  const goal=draft?.goal||suggestOutputs(task.goal||draftGoal({prompt:task.prompt,criteria:dispatch.criteria,rows:dispatch.tasks}),dispatch.tasks)
   const reviewed=cleanGoal(goal)
-  const rows=draft?.rows||dispatch.tasks.map(row=>initial(row,checked.agents,!!dispatch.workflow,goal))
+  const rows=draft?.rows||dispatch.tasks.map(row=>assignment(row,checked.agents,goal,!!dispatch.workflow))
   const outdated=current.branch!==checked.branch||current.token!==checked.token||
     ['lead',...rows.map(row=>row.role)].some(role=>agents[role]?.revision!==checked.agents[role]?.revision)
   function recheck(){
@@ -110,11 +103,18 @@ export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
   const leadBusy=parallel.active.some(t=>t.role==='lead'||t.team)
   const change=(next,updated=goal)=>{
     fail('');mark(false);confirmCancel(false)
-    edit({version:draft?.version??dispatch.version,rows:next,goal:updated,checked})
+    // Re-evaluate when responsibilities change. Keep the currently visible
+    // access as the ceiling so adding a target never upgrades read access.
+    const matched=next.map(row=>{
+      const prior=rows.find(r=>r.role===row.role)
+      if(!prior||prior.kind===row.kind&&goal.kind===updated.kind&&goal.targets===updated.targets&&goal.outputs===updated.outputs)return row
+      return assignment(row,checked.agents,updated)
+    })
+    edit({version:draft?.version??dispatch.version,rows:matched,goal:updated,checked})
   }
   let problem=''
   try{checkedTasks(rows,agents);validateOriginal(reviewed,dispatch.required)}catch(e){problem=e.message}
-  const blocked=outdated?'':problem||goalIssue(reviewed,rows)||data.issue||(!data.codex.available?'Codex 暂不可用':'')||
+  const blocked=outdated?'':problem||goalIssue(reviewed,rows)||(!path&&goal.outputs?.length?'知识交付需要连接项目。':'')||data.issue||(!data.codex.available?'Codex 暂不可用':'')||
     (writing&&(!project?.git.writable||!project.forceText)?'普通写入不可用，请选择只读或检查分支、工作区和 Force Text。':'')||
     (leadBusy?'主控忙，请等当前主控任务结束后派发。':'')
   async function action(name){
@@ -152,11 +152,11 @@ export function PlanEditor({Sheet,task,data,draft,edit,refresh,parallel,Icon}){
     <DependencyGraph rows={rows} Icon={Icon} select={role=>document.getElementById('assignment-'+role)?.focus()}
       tools={<SaveWorkflow task={task} rows={rows} Sheet={Sheet} disabled={!!working||!!problem||!!stale}/>}/>
     <fieldset disabled={!!working||stale} className="card dp-editor">
-      {rows.map(row=><Assignment key={row.role} {...{row,agents,project,path,Icon}} others={rows.filter(r=>r!==row)}
+      {rows.map(row=><Assignment key={row.role} {...{row,agents,project,path,Icon}} output={outputFor(goal,row.role)} others={rows.filter(r=>r!==row)}
         patch={fields=>change(rows.map(r=>r===row?{...r,...fields}:r))}
         remove={()=>change(rows.filter(r=>r!==row).map(r=>({...r,dependsOn:r.dependsOn.filter(k=>k!==row.role)})))}/>)}
       {!!missing.length&&rows.length<6&&<div className="dp-add"><small>添加角色</small>{missing.map(role=>
-        <button className="option" key={role} aria-label={'添加'+nameOf(role)} onClick={()=>change([...rows,initial({role},agents,!!dispatch.workflow,goal)])}><Plus/>{nameOf(role)}</button>)}</div>}
+        <button className="option" key={role} aria-label={'添加'+nameOf(role)} onClick={()=>change([...rows,assignment({role},agents,goal,!!dispatch.workflow)])}><Plus/>{nameOf(role)}</button>)}</div>}
     </fieldset>
     </>}
     <section className="card dp-confirm">

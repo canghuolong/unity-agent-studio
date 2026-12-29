@@ -5,6 +5,24 @@ import {specialties} from '../app-src/specialties.mjs'
 import {gameWorkflows} from '../plugins/unity-agent-studio/lib/game-workflows.mjs'
 import {criteriaFor} from '../plugins/unity-agent-studio/lib/acceptance.mjs'
 
+test('workbench knowledge is planned as a reviewed deliverable without adding file writer instructions',()=>{
+  for(const mode of ['quick','standard','full']){
+    const goal='整理开发文档并将新条目写入项目资料'
+    const plan=recommend({goal,mode},true)
+    assert.equal(plan.kind,'implementation')
+    assert.ok(plan.prompt.startsWith(goal))
+    assert.match(plan.prompt,/知识候选/)
+    assert.doesNotMatch(plan.prompt,/实际修改项目|负责实际修改的成员|必测范围/)
+    assert.match(plan.criteria.join(' '),/知识|候选/)
+    assert.doesNotMatch(plan.prompt,/渲染管线/)
+    if(mode==='quick')assert.doesNotMatch(plan.prompt,/按需求选择必要角色/)
+    const candidate=recommend({goal:'仅提交知识候选，不要写入知识库',mode},true)
+    assert.doesNotMatch(candidate.prompt,/审核后入库/)
+    assert.match(candidate.criteria.join(' '),/候选/)
+    assert.ok(!plan.writable&&!plan.access)
+  }
+})
+
 test('producer preserves the requested delivery before adding read-only planning or specialist guidance',()=>{
   for(const mode of ['quick','full']){
     for(const [goal,kind] of [
